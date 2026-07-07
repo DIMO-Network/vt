@@ -250,8 +250,27 @@ func (wc *WebhookCache) InvalidateVehicleTrigger(assetDID, triggerID string) {
 		return
 	}
 	for key, hooks := range byVehicle {
-		filtered := hooks[:0]
-		for _, h := range hooks {
+		// Copy-on-write. GetWebhooks hands the backing array to fan-out
+		// goroutines that range it lock-free AFTER the RLock is released,
+		// so compacting in place (hooks[:0] + append) would rewrite that
+		// shared array underneath in-flight readers -> torn *Webhook reads
+		// (data race). Build a fresh slice instead; the old array stays
+		// immutable for any reader still iterating it. Skip buckets the
+		// trigger isn't in so a permission-denied storm on one trigger
+		// doesn't reallocate every unrelated bucket.
+		idx := -1
+		for i, h := range hooks {
+			if h.Trigger != nil && h.Trigger.ID == triggerID {
+				idx = i
+				break
+			}
+		}
+		if idx == -1 {
+			continue
+		}
+		filtered := make([]*Webhook, 0, len(hooks)-1)
+		filtered = append(filtered, hooks[:idx]...)
+		for _, h := range hooks[idx+1:] {
 			if h.Trigger == nil || h.Trigger.ID != triggerID {
 				filtered = append(filtered, h)
 			}
