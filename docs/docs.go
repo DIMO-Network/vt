@@ -324,6 +324,46 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/webhooks/{webhookId}/rotate-secret": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Generates and persists a new HMAC-SHA256 signing secret for\nthe webhook. The new secret is returned exactly once - store\nit on the receiver side before the response leaves the wire.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Webhooks"
+                ],
+                "summary": "Rotate a webhook signing secret",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Webhook ID",
+                        "name": "webhookId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "New signing secret",
+                        "schema": {
+                            "$ref": "#/definitions/internal_controllers_webhook.RotateSigningSecretResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Webhook not found"
+                    },
+                    "500": {
+                        "description": "Internal server error"
+                    }
+                }
+            }
+        },
         "/v1/webhooks/{webhookId}/subscribe/all": {
             "post": {
                 "security": [
@@ -839,6 +879,31 @@ const docTemplate = `{
                 },
                 "message": {
                     "description": "Message provides a brief status message for the operation.",
+                    "type": "string"
+                },
+                "signatureAlgorithm": {
+                    "description": "SignatureAlgorithm describes how to verify the signature header:\nX-DIMO-Signature = hex(HMAC-SHA256(SigningSecret, X-DIMO-Timestamp + \".\" + body))",
+                    "type": "string"
+                },
+                "signingSecret": {
+                    "description": "SigningSecret is the per-trigger HMAC-SHA256 key used to sign outbound\nwebhook bodies. Returned ONCE at registration time - store it on the\nreceiver side and verify the X-DIMO-Signature header on every webhook.\nThe server does not surface this value again; rotation is delete +\nrecreate.",
+                    "type": "string"
+                }
+            }
+        },
+        "internal_controllers_webhook.RotateSigningSecretResponse": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "signatureAlgorithm": {
+                    "type": "string"
+                },
+                "signingSecret": {
                     "type": "string"
                 }
             }

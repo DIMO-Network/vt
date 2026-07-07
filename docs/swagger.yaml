@@ -105,6 +105,30 @@ definitions:
       message:
         description: Message provides a brief status message for the operation.
         type: string
+      signatureAlgorithm:
+        description: |-
+          SignatureAlgorithm describes how to verify the signature header:
+          X-DIMO-Signature = hex(HMAC-SHA256(SigningSecret, X-DIMO-Timestamp + "." + body))
+        type: string
+      signingSecret:
+        description: |-
+          SigningSecret is the per-trigger HMAC-SHA256 key used to sign outbound
+          webhook bodies. Returned ONCE at registration time - store it on the
+          receiver side and verify the X-DIMO-Signature header on every webhook.
+          The server does not surface this value again; rotation is delete +
+          recreate.
+        type: string
+    type: object
+  internal_controllers_webhook.RotateSigningSecretResponse:
+    properties:
+      id:
+        type: string
+      message:
+        type: string
+      signatureAlgorithm:
+        type: string
+      signingSecret:
+        type: string
     type: object
   internal_controllers_webhook.SubscriptionView:
     properties:
@@ -347,6 +371,34 @@ paths:
       security:
       - BearerAuth: []
       summary: Update a webhook
+      tags:
+      - Webhooks
+  /v1/webhooks/{webhookId}/rotate-secret:
+    post:
+      description: |-
+        Generates and persists a new HMAC-SHA256 signing secret for
+        the webhook. The new secret is returned exactly once - store
+        it on the receiver side before the response leaves the wire.
+      parameters:
+      - description: Webhook ID
+        in: path
+        name: webhookId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: New signing secret
+          schema:
+            $ref: '#/definitions/internal_controllers_webhook.RotateSigningSecretResponse'
+        "404":
+          description: Webhook not found
+        "500":
+          description: Internal server error
+      security:
+      - BearerAuth: []
+      summary: Rotate a webhook signing secret
       tags:
       - Webhooks
   /v1/webhooks/{webhookId}/subscribe/{assetDID}:
