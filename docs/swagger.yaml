@@ -12,7 +12,7 @@ definitions:
       tokenId:
         $ref: '#/definitions/big.Int'
     type: object
-  github_com_DIMO-Network_vehicle-triggers-api_internal_signals.SignalDefinition:
+  github_com_DIMO-Network_vt_internal_signals.SignalDefinition:
     properties:
       description:
         description: Description briefly explains what the signal represents.
@@ -202,7 +202,7 @@ definitions:
     type: object
 info:
   contact: {}
-  title: Vehicle Triggers API
+  title: vt
   version: "1.0"
 paths:
   /v1/webhooks:
@@ -609,7 +609,7 @@ paths:
           description: List of signal names
           schema:
             items:
-              $ref: '#/definitions/github_com_DIMO-Network_vehicle-triggers-api_internal_signals.SignalDefinition'
+              $ref: '#/definitions/github_com_DIMO-Network_vt_internal_signals.SignalDefinition'
             type: array
         "500":
           description: Internal server error

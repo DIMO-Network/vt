@@ -1,9 +1,9 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "vehicle-triggers-api.fullname" . }}
+  name: {{ include "vt.fullname" . }}
   labels:
-    {{- include "vehicle-triggers-api.labels" . | nindent 4 }}
+    {{- include "vt.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
   ports:
@@ -12,4 +12,4 @@ spec:
 {{ toYaml $value | indent 6 }}
   {{- end }}
   selector:
-    {{- include "vehicle-triggers-api.selectorLabels" . | nindent 4 }}
+    {{- include "vt.selectorLabels" . | nindent 4 }}

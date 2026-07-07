@@ -1,5 +1,5 @@
 // Package cachebroadcast carries webhook-config change notifications between
-// vehicle-triggers-api replicas over NATS so the in-memory webhook cache can
+// vt replicas over NATS so the in-memory webhook cache can
 // invalidate within milliseconds instead of waiting for the 5-minute poll.
 //
 // Topology: every CRUD endpoint in the webhook controller calls Notifier.

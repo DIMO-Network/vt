@@ -1,4 +1,4 @@
-# vehicle-triggers-api Operations Runbook
+# vt Operations Runbook
 
 Operator-facing procedures. Read top to bottom in an incident.
 
@@ -55,11 +55,11 @@ backup:
   schedule: "0 6 * * *"
   image: <internal-image-with-nats-and-aws-cli>
   s3Bucket: my-backup-bucket
-  s3Prefix: vehicle-triggers-api/jetstream
+  s3Prefix: vt/jetstream
 ```
 
 The CronJob runs `nats stream backup` for each stream and KV bucket, tarballs
-the result, and uploads to `s3://<bucket>/<prefix>/vehicle-triggers-backup-<ts>.tar.gz`.
+the result, and uploads to `s3://<bucket>/<prefix>/vt-backup-<ts>.tar.gz`.
 
 `natsio/nats-box` does not include the AWS CLI. For S3 uploads in prod,
 bake an image that includes both and set `backup.image`.
@@ -74,8 +74,8 @@ from the snapshot. Make sure traffic is paused first (scale the service to
 
 ```sh
 # 1. Pull the tarball
-aws s3 cp s3://my-backup-bucket/vehicle-triggers-api/jetstream/vehicle-triggers-backup-<ts>.tar.gz .
-tar -xzf vehicle-triggers-backup-<ts>.tar.gz
+aws s3 cp s3://my-backup-bucket/vt/jetstream/vt-backup-<ts>.tar.gz .
+tar -xzf vt-backup-<ts>.tar.gz
 cd backup-<ts>
 
 # 2. Restore each stream
@@ -91,7 +91,7 @@ for d in kv-*; do
 done
 
 # 4. Scale the service back up
-kubectl scale deployment vehicle-triggers-api --replicas=<N>
+kubectl scale deployment vt --replicas=<N>
 ```
 
 Verify with `/health` and `triggers-state dump` / `triggers-dlq list`.

@@ -1,5 +1,5 @@
 // Package nats provides a thin wrapper around nats.go + JetStream for the
-// vehicle-triggers-api service. It exposes a Client that owns the connection,
+// vt service. It exposes a Client that owns the connection,
 // a JetStream context, and KV buckets, plus helpers for publish / pull-consume
 // and declarative stream+consumer+bucket provisioning.
 package nats

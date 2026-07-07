@@ -1,11 +1,11 @@
 # NATS JetStream Ingest Contract
 
 This document is the contract between **producers** (DIS / device-ingest) and
-**vehicle-triggers-api** for the JetStream-based ingest path. It is what a
+**vt** for the JetStream-based ingest path. It is what a
 producer team needs to publish signals and events that this service will
 evaluate against user webhooks.
 
-It applies when vehicle-triggers-api runs with `NATS_MODE=primary` (Kafka
+It applies when vt runs with `NATS_MODE=primary` (Kafka
 bridges into NATS) or `NATS_MODE=exclusive` (NATS only, no Kafka).
 
 ---

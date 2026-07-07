@@ -2,14 +2,14 @@
 apiVersion: autoscaling/v2beta1
 kind: HorizontalPodAutoscaler
 metadata:
-  name: {{ include "vehicle-triggers-api.fullname" . }}
+  name: {{ include "vt.fullname" . }}
   labels:
-    {{- include "vehicle-triggers-api.labels" . | nindent 4 }}
+    {{- include "vt.labels" . | nindent 4 }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {{ include "vehicle-triggers-api.fullname" . }}
+    name: {{ include "vt.fullname" . }}
   minReplicas: {{ .Values.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.autoscaling.maxReplicas }}
   metrics:

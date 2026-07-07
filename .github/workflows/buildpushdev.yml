@@ -4,7 +4,7 @@ on:
     branches:
       - main
 env:
-  APP_NAME: vehicle-triggers-api
+  APP_NAME: vt
 
 jobs:
   build:

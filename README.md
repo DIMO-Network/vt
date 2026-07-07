@@ -1,8 +1,8 @@
-# vehicle-triggers-api
+# vt
 
 ## Overview
 
-The DIMO Vehicle Triggers API is being developed to deliver real-time vehicle notifications via webhooks. It aims to provide scalable and flexible event handling using Kafka.
+The DIMO vt is being developed to deliver real-time vehicle notifications via webhooks. It aims to provide scalable and flexible event handling using Kafka.
 
 ## How To
 
@@ -35,7 +35,7 @@ Add a migrations:
 `$ make add-migration name=<migration_name>`
 
 Migrate DB to latest:
-`$ go run cmd/vehicle-triggers-api/main.go -migrate="only"`
+`$ go run cmd/vt/main.go -migrate="only"`
 
 To regenerate models:
 `$ make generate-sqlboiler`
@@ -52,7 +52,7 @@ To regenerate models:
 
 ## API Documentation
 
-The Vehicle Triggers API provides webhook functionality for real-time vehicle telemetry notifications. Webhooks can be triggered by vehicle signals (like speed) or events (like harsh braking).
+The vt provides webhook functionality for real-time vehicle telemetry notifications. Webhooks can be triggered by vehicle signals (like speed) or events (like harsh braking).
 
 ### Webhook Registration
 
@@ -251,7 +251,7 @@ Example of a signal webhook payload:
 ```json
 {
   "id": "16392596-22da-4599-a865-b176948069fb", // UUID of the specific payload of the webhook
-  "source": "vehicle-triggers-api",
+  "source": "vt",
   "producer": "1fab16e0-3a51-4118-bc3a-6b6d2fecfe13", // UUID of the webhook
   "specversion": "1.0", // Version of the spec always 1.0
   "subject": "did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:12345", // DID of the vehicle

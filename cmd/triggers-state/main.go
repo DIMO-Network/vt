@@ -1,7 +1,7 @@
 // triggers-state is an operator tool for reading the trigger_state KV
 // bucket. It is the canonical way to inspect distributed cooldown state -
 // "did this trigger fire recently for this vehicle?" - across the running
-// vehicle-triggers-api replicas without touching Postgres.
+// vt replicas without touching Postgres.
 //
 // Subcommands:
 //

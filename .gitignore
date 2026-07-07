@@ -28,7 +28,7 @@ settings.yaml
 __debug_bin*
 *.code-workspace
 .history/
-/vehicle-triggers-api
+/vt
 /nats-testpublisher
 /triggers-bench
 /triggers-state

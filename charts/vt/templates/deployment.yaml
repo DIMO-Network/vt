@@ -1,17 +1,17 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "vehicle-triggers-api.fullname" . }}
+  name: {{ include "vt.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "vehicle-triggers-api.labels" . | nindent 4 }}
+    {{- include "vt.labels" . | nindent 4 }}
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   selector:
     matchLabels:
-      {{- include "vehicle-triggers-api.selectorLabels" . | nindent 6 }}
+      {{- include "vt.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
@@ -20,7 +20,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       labels:
-        {{- include "vehicle-triggers-api.selectorLabels" . | nindent 8 }}
+        {{- include "vt.selectorLabels" . | nindent 8 }}
     spec:
       topologySpreadConstraints:
       - maxSkew: 1
@@ -28,12 +28,12 @@ spec:
         whenUnsatisfiable: ScheduleAnyway
         labelSelector:
           matchLabels:
-            {{- include "vehicle-triggers-api.selectorLabels" . | nindent 12 }}
+            {{- include "vt.selectorLabels" . | nindent 12 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "vehicle-triggers-api.serviceAccountName" . }}
+      serviceAccountName: {{ include "vt.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       # The app tears the ingest->dispatch->audit->NATS pipeline down in
@@ -56,9 +56,9 @@ spec:
           # terminationGracePeriodSeconds above.
           envFrom:
           - configMapRef:
-              name: {{ include "vehicle-triggers-api.fullname" . }}-config
+              name: {{ include "vt.fullname" . }}-config
           - secretRef:
-              name: {{ include "vehicle-triggers-api.fullname" . }}-secret
+              name: {{ include "vt.fullname" . }}-secret
           {{- if .Values.nats.credsEnabled }}
           volumeMounts:
           - name: nats-creds
@@ -91,7 +91,7 @@ spec:
       volumes:
       - name: nats-creds
         secret:
-          secretName: {{ include "vehicle-triggers-api.fullname" . }}-nats-creds
+          secretName: {{ include "vt.fullname" . }}-nats-creds
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

@@ -1,4 +1,4 @@
-# vehicle-triggers-api Scaling Playbook
+# vt Scaling Playbook
 
 Companion to `PROD_HARDENING.md`. The P3 items in that document are
 scaling levers we'd pull when prod metrics show we've outgrown the current
@@ -284,7 +284,7 @@ Multi-cloud (AWS + GCP). One cloud at a time.
 ## Reference
 
 - Bench tool: `cmd/triggers-bench`
-- Per-stream sizing math: see `charts/vehicle-triggers-api/values.yaml`
+- Per-stream sizing math: see `charts/vt/values.yaml`
   comment near `nats:` block.
 - DIS publish contract: `NATS_CONTRACT.md`
 - Operational procedures: `OPERATIONS.md`

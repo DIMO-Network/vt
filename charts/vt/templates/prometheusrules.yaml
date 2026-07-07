@@ -5,13 +5,13 @@
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
-  name: {{ include "vehicle-triggers-api.fullname" . }}-rules
+  name: {{ include "vt.fullname" . }}-rules
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "vehicle-triggers-api.labels" . | nindent 4 }}
+    {{- include "vt.labels" . | nindent 4 }}
 spec:
   groups:
-    - name: vehicle-triggers-api
+    - name: vt
       rules:
         # R from PROD_HARDENING_V2: any audit drop is a billing miscount.
         # Alert on any non-zero rate over a 5-minute window so we catch
@@ -21,7 +21,7 @@ spec:
           for: 2m
           labels:
             severity: warning
-            service: vehicle-triggers-api
+            service: vt
           annotations:
             summary: "Audit records dropping (billing miscount)"
             description: "vehicle_triggers_audit_dropped_total has a non-zero rate; downstream billing aggregation will undercount. Raise NATS_AUDIT_QUEUE_SIZE or NATS_AUDIT_WORKERS."
@@ -33,7 +33,7 @@ spec:
           for: 5m
           labels:
             severity: warning
-            service: vehicle-triggers-api
+            service: vt
           annotations:
             summary: "Webhook dispatcher backpressure"
             description: "Dispatcher Enqueue is rejecting jobs; messages are being naked and risk DLQing. Raise NATS_DISPATCHER_WORKERS / NATS_DISPATCHER_QUEUE_SIZE or scale out."
@@ -44,19 +44,19 @@ spec:
           for: 10m
           labels:
             severity: warning
-            service: vehicle-triggers-api
+            service: vt
           annotations:
             summary: "DLQ entries accumulating"
             description: "Messages are landing in the DLQ stream. Inspect with `triggers-dlq list`; replay or purge as appropriate."
         # /health failure means stream-level health check is failing -
         # JetStream cluster degradation, not just connection liveness.
         - alert: VehicleTriggersHealthCheckFailing
-          expr: probe_success{job=~".*vehicle-triggers-api.*"} == 0
+          expr: probe_success{job=~".*vt.*"} == 0
           for: 5m
           labels:
             severity: critical
-            service: vehicle-triggers-api
+            service: vt
           annotations:
             summary: "/health probe failing"
-            description: "vehicle-triggers-api /health is returning 503 sustained. Check NATS stream leaders via `nats stream report`."
+            description: "vt /health is returning 503 sustained. Check NATS stream leaders via `nats stream report`."
 {{- end }}

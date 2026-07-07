@@ -1,4 +1,4 @@
-# vehicle-triggers-api Prod Hardening Round 2
+# vt Prod Hardening Round 2
 
 Findings from a fresh systems-engineer review after PROD_HARDENING.md items
 landed. Items A through S. Same structure as the first backlog: priority,
@@ -25,7 +25,7 @@ These are real bugs or readiness gaps that will bite on first cutover attempt.
 
 - [x] **C. `ScheduleRefresh` from PermissionDenied broadcasts.** `metric_listener.go::processSignalWebhook` calls `webhookCache.ScheduleRefresh` after a permission-denied → DeleteVehicleSubscription. With cachebroadcast (P1-3) this now publishes a NATS message every time. At 30k signals/sec with a misconfigured developer, thousands of broadcasts per second across all replicas. Debounce inside ScheduleRefresh doesn't help because each call is a fresh NATS publish, only the local rebuild is debounced. Fix: subscription deletion doesn't need a full cache rebuild; it needs targeted invalidation OR rate-limit the broadcast at the cachebroadcast.NATSNotifier level. Effort: 30m. File: `internal/services/cachebroadcast/cachebroadcast.go` + `internal/controllers/metriclistener/signal.go`.
 
-- [x] **D. `ErrQueueFull` nak counts toward `MaxDeliver`.** Dispatcher backpressure → handler returns ErrQueueFull → nak → JetStream increments NumDelivered → 5 naks land message in DLQ. Transient saturation looks like poison. Fix: in `cmd/vehicle-triggers-api::RunNATSConsumer` callback (or `PullLoop`), unwrap the handler error; if it's `webhookdispatcher.ErrQueueFull`, call `NakWithDelay(longer)` and do NOT count toward MaxDeliver. JetStream doesn't natively support "don't count this nak" so we either:
+- [x] **D. `ErrQueueFull` nak counts toward `MaxDeliver`.** Dispatcher backpressure → handler returns ErrQueueFull → nak → JetStream increments NumDelivered → 5 naks land message in DLQ. Transient saturation looks like poison. Fix: in `cmd/vt::RunNATSConsumer` callback (or `PullLoop`), unwrap the handler error; if it's `webhookdispatcher.ErrQueueFull`, call `NakWithDelay(longer)` and do NOT count toward MaxDeliver. JetStream doesn't natively support "don't count this nak" so we either:
    - Implement a separate redelivery counter in-process and bypass the consumer's MaxDeliver
    - Use a longer NakWithDelay and accept slower retries
   Effort: 1h. File: `internal/nats/consumer_loop.go`.
@@ -91,7 +91,7 @@ These are real bugs or readiness gaps that will bite on first cutover attempt.
 
 ## P3 — known issues, low cost-of-deferral
 
-- [x] **P. `payload.Source = "vehicle-triggers-api"` hardcoded.** TODO in `metric_listener.go` says "should be 0x of the storageNode." Receivers verifying CloudEvent provenance can't tell which DIMO node served the event. Blocked on storage-node identity being available at runtime (which it isn't yet). Effort: depends on upstream; keep TODO visible.
+- [x] **P. `payload.Source = "vt"` hardcoded.** TODO in `metric_listener.go` says "should be 0x of the storageNode." Receivers verifying CloudEvent provenance can't tell which DIMO node served the event. Blocked on storage-node identity being available at runtime (which it isn't yet). Effort: depends on upstream; keep TODO visible.
 
 - [x] **R. Audit drops are silent billing miscounts.** Counter exists; no alert. Add a Prometheus alert rule template in `OPERATIONS.md`:
   ```

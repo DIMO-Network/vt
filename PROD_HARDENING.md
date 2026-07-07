@@ -1,4 +1,4 @@
-# vehicle-triggers-api Prod Hardening Backlog
+# vt Prod Hardening Backlog
 
 Tracking list of items surfaced during the NATS JetStream migration review.
 Ordered by priority. Effort estimates are rough.

@@ -6,10 +6,10 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: {{ include "vehicle-triggers-api.fullname" . }}-backup
+  name: {{ include "vt.fullname" . }}-backup
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "vehicle-triggers-api.labels" . | nindent 4 }}
+    {{- include "vt.labels" . | nindent 4 }}
 spec:
   schedule: {{ .Values.backup.schedule | quote }}
   concurrencyPolicy: Forbid
@@ -21,21 +21,21 @@ spec:
       template:
         spec:
           restartPolicy: OnFailure
-          serviceAccountName: {{ include "vehicle-triggers-api.serviceAccountName" . }}
+          serviceAccountName: {{ include "vt.serviceAccountName" . }}
           {{- if .Values.nats.credsEnabled }}
           volumes:
           - name: nats-creds
             secret:
-              secretName: {{ include "vehicle-triggers-api.fullname" . }}-nats-creds
+              secretName: {{ include "vt.fullname" . }}-nats-creds
           - name: script
             configMap:
-              name: {{ include "vehicle-triggers-api.fullname" . }}-backup-script
+              name: {{ include "vt.fullname" . }}-backup-script
               defaultMode: 0755
           {{- else }}
           volumes:
           - name: script
             configMap:
-              name: {{ include "vehicle-triggers-api.fullname" . }}-backup-script
+              name: {{ include "vt.fullname" . }}-backup-script
               defaultMode: 0755
           {{- end }}
           containers:

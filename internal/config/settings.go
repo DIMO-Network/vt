@@ -114,7 +114,7 @@ type NATSSettings struct {
 
 	URL       string `env:"URL" envDefault:"nats://localhost:4222"`
 	CredsFile string `env:"CREDS_FILE"`
-	Name      string `env:"NAME" envDefault:"vehicle-triggers-api"`
+	Name      string `env:"NAME" envDefault:"vt"`
 
 	SignalsStream     string `env:"SIGNALS_STREAM" envDefault:"DIMO_SIGNALS"`
 	EventsStream      string `env:"EVENTS_STREAM" envDefault:"DIMO_EVENTS"`

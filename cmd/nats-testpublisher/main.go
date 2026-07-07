@@ -1,6 +1,6 @@
 // nats-testpublisher is a developer tool that stands in for the DIS service.
 // It synthesizes vss SignalCloudEvent / EventCloudEvent payloads and publishes
-// them to the JetStream subjects the vehicle-triggers-api service consumes.
+// them to the JetStream subjects the vt service consumes.
 //
 // Example:
 //

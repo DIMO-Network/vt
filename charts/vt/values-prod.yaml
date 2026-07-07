@@ -1,6 +1,6 @@
 replicaCount: 2
 image:
-  repository: dimozone/vehicle-triggers-api
+  repository: dimozone/vt
   pullPolicy: IfNotPresent
   tag: 1.4.9
 env:
@@ -12,7 +12,7 @@ env:
   DB_NAME: vehicle_triggers_api
   DB_MAX_OPEN_CONNECTIONS: '100'
   DB_MAX_IDLE_CONNECTIONS: '30'
-  SERVICE_NAME: vehicle-triggers-api
+  SERVICE_NAME: vt
   JWK_KEY_SET_URL: https://auth.dimo.zone/keys
   IDENTITY_API_URL: https://identity-api.dimo.zone/query
   TOKEN_EXCHANGE_GRPC_ADDR: token-exchange-api-prod:8086
@@ -27,7 +27,7 @@ env:
   # telemetry). Switch to "all" only for a deliberate backfill.
   NATS_MODE: exclusive
   NATS_URL: nats://nats-prod.dimo-platform.svc.cluster.local:4222
-  NATS_NAME: vehicle-triggers-api
+  NATS_NAME: vt
   NATS_DELIVER_POLICY: new
   NATS_SIGNALS_STREAM: DIMO_SIGNALS
   NATS_EVENTS_STREAM: DIMO_EVENTS
@@ -62,9 +62,9 @@ ingress:
     nginx.ingress.kubernetes.io/enable-cors: 'true'
     nginx.ingress.kubernetes.io/cors-allow-origin: '*'
     nginx.ingress.kubernetes.io/limit-rps: '9'
-    external-dns.alpha.kubernetes.io/hostname: vehicle-triggers-api.dimo.zone
+    external-dns.alpha.kubernetes.io/hostname: vt.dimo.zone
   hosts:
-    - host: vehicle-triggers-api.dimo.zone
+    - host: vt.dimo.zone
       paths:
         - path: /
           pathType: ImplementationSpecific

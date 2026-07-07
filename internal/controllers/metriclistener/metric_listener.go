@@ -122,7 +122,7 @@ func (m *MetricListener) createWebhookPayload(trigger *models.Trigger, assetDid 
 			// in PROD_HARDENING_V2.md item P. Until that lands, "vehicle-
 			// triggers-api" stamps the dispatcher service identity, which
 			// is at least stable.
-			Source:          "vehicle-triggers-api",
+			Source:          "vt",
 			Subject:         assetDid.String(),
 			Time:            time.Now().UTC(),
 			DataContentType: "application/json",

@@ -1,4 +1,4 @@
-# Vehicle Triggers API - Developer Guide
+# vt - Developer Guide
 
 ## Table of Contents
 
@@ -57,7 +57,7 @@
 
 ## Architecture Overview
 
-The Vehicle Triggers API is a webhook-based notification system that monitors vehicle telemetry data (signals and events) from Kafka topics and triggers HTTP webhooks when user-defined conditions are met.
+The vt is a webhook-based notification system that monitors vehicle telemetry data (signals and events) from Kafka topics and triggers HTTP webhooks when user-defined conditions are met.
 
 ### High-Level Architecture
 
@@ -98,7 +98,7 @@ The Vehicle Triggers API is a webhook-based notification system that monitors ve
 
 **Key Files:**
 
-- Application entry point: [`cmd/vehicle-triggers-api/main.go`](cmd/vehicle-triggers-api/main.go)
+- Application entry point: [`cmd/vt/main.go`](cmd/vt/main.go)
 - App initialization: [`internal/app/app.go`](internal/app/app.go)
 
 ---
@@ -800,10 +800,10 @@ curl -X POST http://localhost:8080/v1/webhooks \
 
 ```bash
 # Run migrations only
-go run cmd/vehicle-triggers-api/main.go -migrate-only
+go run cmd/vt/main.go -migrate-only
 
 # Run specific migration command
-go run cmd/vehicle-triggers-api/main.go -migrations "up"
+go run cmd/vt/main.go -migrations "up"
 ```
 
 **Creating New Migration:**
@@ -870,7 +870,7 @@ make docker
 
 ### Helm Chart
 
-Kubernetes deployment configuration is in [`charts/vehicle-triggers-api/`](charts/vehicle-triggers-api/)
+Kubernetes deployment configuration is in [`charts/vt/`](charts/vt/)
 
 ---
 

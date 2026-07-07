@@ -1,4 +1,4 @@
-// triggers-bench is a load + latency probe for the vehicle-triggers-api NATS
+// triggers-bench is a load + latency probe for the vt NATS
 // JetStream ingest path. It publishes synthetic vss SignalCloudEvent payloads
 // at a target rate, pulls them back through a JetStream consumer that mirrors
 // the production filter subjects, and reports throughput plus publish/round-

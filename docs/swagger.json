@@ -1,7 +1,7 @@
 {
     "swagger": "2.0",
     "info": {
-        "title": "Vehicle Triggers API",
+        "title": "vt",
         "contact": {},
         "version": "1.0"
     },
@@ -104,7 +104,7 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/github_com_DIMO-Network_vehicle-triggers-api_internal_signals.SignalDefinition"
+                                "$ref": "#/definitions/github_com_DIMO-Network_vt_internal_signals.SignalDefinition"
                             }
                         }
                     },
@@ -726,7 +726,7 @@
                 }
             }
         },
-        "github_com_DIMO-Network_vehicle-triggers-api_internal_signals.SignalDefinition": {
+        "github_com_DIMO-Network_vt_internal_signals.SignalDefinition": {
             "type": "object",
             "properties": {
                 "description": {

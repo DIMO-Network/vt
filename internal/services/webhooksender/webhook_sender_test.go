@@ -345,7 +345,7 @@ func createTestPayload(webhookID string) *cloudevent.CloudEvent[webhook.WebhookP
 	return &cloudevent.CloudEvent[webhook.WebhookPayload]{
 		CloudEventHeader: cloudevent.CloudEventHeader{
 			ID:              "test-event-id",
-			Source:          "vehicle-triggers-api",
+			Source:          "vt",
 			Subject:         assetDID.String(),
 			Time:            time.Now().UTC(),
 			DataContentType: "application/json",

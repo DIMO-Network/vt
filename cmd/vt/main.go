@@ -28,7 +28,7 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// @title           Vehicle Triggers API
+// @title           vt
 // @version         1.0
 //
 // @securityDefinitions.apikey BearerAuth
@@ -38,7 +38,7 @@ import (
 //
 // @BasePath  /
 func main() {
-	logger := logging.GetAndSetDefaultLogger("vehicle-triggers-api")
+	logger := logging.GetAndSetDefaultLogger("vt")
 	mainCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-mainCtx.Done()

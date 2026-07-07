@@ -1,6 +1,6 @@
 replicaCount: 1
 image:
-  repository: dimozone/vehicle-triggers-api
+  repository: dimozone/vt
   pullPolicy: IfNotPresent
   tag: 9c17273
 imagePullSecrets: []
@@ -34,7 +34,7 @@ env:
   DB_SSL_MODE: require
   DB_MAX_OPEN_CONNECTIONS: '10'
   DB_MAX_IDLE_CONNECTIONS: '3'
-  SERVICE_NAME: vehicle-triggers-api
+  SERVICE_NAME: vt
   JWK_KEY_SET_URL: https://auth.dev.dimo.zone/keys
   IDENTITY_API_URL: https://identity-api.dev.dimo.zone/query
   VEHICLE_NFT_ADDRESS: '0x45fbCD3ef7361d156e8b16F5538AE36DEdf61Da8'
@@ -59,7 +59,7 @@ env:
   # discarding mid-retry messages (see Settings.Validate).
   NATS_MODE: off
   NATS_URL: nats://nats-dev.dimo-platform.svc.cluster.local:4222
-  NATS_NAME: vehicle-triggers-api
+  NATS_NAME: vt
   NATS_SIGNALS_STREAM: DIMO_SIGNALS
   NATS_EVENTS_STREAM: DIMO_EVENTS
   NATS_AUDIT_STREAM: DIMO_TRIGGER_AUDIT
@@ -98,7 +98,7 @@ terminationGracePeriodSeconds: 120
 # disabled for unauthenticated local/dev NATS.
 nats:
   credsEnabled: false
-  credsSecretKey: dev/vehicle-triggers-api/nats/creds
+  credsSecretKey: dev/vt/nats/creds
   credsMountPath: /etc/nats
 
 # Daily JetStream backup. Snapshots every configured stream + KV bucket via
@@ -112,7 +112,7 @@ backup:
   schedule: "0 6 * * *" # daily 06:00 UTC
   image: natsio/nats-box:latest
   s3Bucket: ""
-  s3Prefix: "vehicle-triggers-api/jetstream"
+  s3Prefix: "vt/jetstream"
 service:
   type: ClusterIP
   ports:
@@ -147,9 +147,9 @@ ingress:
     nginx.ingress.kubernetes.io/enable-cors: 'true'
     nginx.ingress.kubernetes.io/cors-allow-origin: '*'
     nginx.ingress.kubernetes.io/limit-rps: '3'
-    external-dns.alpha.kubernetes.io/hostname: vehicle-triggers-api.dev.dimo.zone
+    external-dns.alpha.kubernetes.io/hostname: vt.dev.dimo.zone
   hosts:
-    - host: vehicle-triggers-api.dev.dimo.zone
+    - host: vt.dev.dimo.zone
       paths:
         - path: /
           pathType: ImplementationSpecific

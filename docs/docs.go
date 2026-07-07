@@ -113,7 +113,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/github_com_DIMO-Network_vehicle-triggers-api_internal_signals.SignalDefinition"
+                                "$ref": "#/definitions/github_com_DIMO-Network_vt_internal_signals.SignalDefinition"
                             }
                         }
                     },
@@ -735,7 +735,7 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_DIMO-Network_vehicle-triggers-api_internal_signals.SignalDefinition": {
+        "github_com_DIMO-Network_vt_internal_signals.SignalDefinition": {
             "type": "object",
             "properties": {
                 "description": {
@@ -980,7 +980,7 @@ var SwaggerInfo = &swag.Spec{
 	Host:             "",
 	BasePath:         "",
 	Schemes:          []string{},
-	Title:            "Vehicle Triggers API",
+	Title:            "vt",
 	Description:      "",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,

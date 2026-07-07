@@ -166,7 +166,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 				AckWait:        settings.NATS.AckWait,
 				MaxDeliver:     settings.NATS.MaxDeliver,
 				MaxAckPending:  settings.NATS.MaxAckPending,
-				Description:    "vehicle-triggers signals evaluator",
+				Description:    "vt signals evaluator",
 			})
 			if err != nil {
 				return nil, fmt.Errorf("failed to ensure signals consumer: %w", err)
@@ -179,7 +179,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 				AckWait:        settings.NATS.AckWait,
 				MaxDeliver:     settings.NATS.MaxDeliver,
 				MaxAckPending:  settings.NATS.MaxAckPending,
-				Description:    "vehicle-triggers events evaluator",
+				Description:    "vt events evaluator",
 			})
 			if err != nil {
 				return nil, fmt.Errorf("failed to ensure events consumer: %w", err)
@@ -233,7 +233,7 @@ func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 		StatusCode: fiber.StatusTemporaryRedirect,
 	}))
 	app.Get("/", func(c *fiber.Ctx) error {
-		return c.SendString("Welcome to the Vehicle Triggers API!")
+		return c.SendString("Welcome to the vt!")
 	})
 
 	// Create a JWT middleware that verifies developer licenses.
