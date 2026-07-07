@@ -64,7 +64,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token exchange API: %w", err)
 	}
-	tokenExchangeCache := tokenexchange.NewCache(settings.TokenExchangeCacheExpiration, settings.TokenExchangeCacheCleanupInterval, tokenExchangeAPI)
+	tokenExchangeCache := tokenexchange.NewCache(settings.TokenExchangeCacheExpiration, settings.TokenExchangeCacheCleanupInterval, settings.TokenExchangeNegativeCacheTTL, tokenExchangeAPI)
 
 	repo := triggersrepo.NewRepository(store.DBS().Writer.DB)
 	if hexKey := strings.TrimSpace(settings.SigningSecretKeyHex); hexKey != "" {
