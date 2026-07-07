@@ -68,23 +68,6 @@ func setupDatabase(ctx context.Context, settings db.Settings) (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to ping db after 5s: %w", err)
 	}
 
-	// Self-healing rename for databases provisioned under the pre-fork schema
-	// name (vehicle_triggers_api). Runs before CREATE SCHEMA below and before
-	// goose reads its bookkeeping table so the migration history — which lives
-	// in <schema>.migrations — is carried over intact. Idempotent: no-op on
-	// fresh DBs (old schema absent) and on already-renamed DBs (vt present).
-	const renameLegacySchema = `
-DO $$
-BEGIN
-	IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'vehicle_triggers_api')
-	   AND NOT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = '` + SchemaName + `') THEN
-		ALTER SCHEMA vehicle_triggers_api RENAME TO ` + SchemaName + `;
-	END IF;
-END $$;`
-	if _, err = db.ExecContext(ctx, renameLegacySchema); err != nil {
-		return nil, fmt.Errorf("could not rename legacy schema: %w", err)
-	}
-
 	_, err = db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+SchemaName+";")
 	if err != nil {
 		return nil, fmt.Errorf("could not create schema: %w", err)
