@@ -13,7 +13,7 @@ import (
 )
 
 // SchemaName is the name of the schema to use for the database.
-const SchemaName = "vehicle_triggers_api"
+const SchemaName = "vt"
 
 //go:embed *.sql
 var baseFS embed.FS

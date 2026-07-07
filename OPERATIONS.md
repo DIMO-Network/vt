@@ -22,16 +22,16 @@ quorum or a stream lost a replica.
 
 ## Metric surfaces
 
-Prometheus namespace: `vehicle_triggers`.
+Prometheus namespace: `vt`.
 
 | Metric | Use |
 |---|---|
-| `vehicle_triggers_nats_publish_total{stream, outcome}` | Per-stream publish health (`ok` / `error`). |
-| `vehicle_triggers_nats_consume_total{stream, outcome}` | Consume outcomes (`ack`, `nak`, `dlq`). A non-zero `dlq` rate means poison messages are accumulating - inspect with `triggers-dlq list`. |
-| `vehicle_triggers_nats_eval_latency_seconds{stream, outcome}` | Histogram, JetStream timestamp to handler return. SLO surface. |
-| `vehicle_triggers_state_cas_conflicts_total{bucket, outcome}` | Concurrent writers on the same `(trigger, vehicle)`. `retry` = resolved on retry; `fallback` = persistent, ended in unconditional Put. A steady non-zero rate means duplicate webhook fires are happening; receivers must dedup via the deterministic CloudEvent ID. |
-| `vehicle_triggers_state_decode_errors_total{bucket}` | KV record JSON decode failures. Non-zero = schema mismatch or corruption. |
-| `vehicle_triggers_tokenexchange_cache_total{outcome}` | Permission cache outcomes. Steady-state hit rate should be > 90%. Spikes in `miss` at autoscale events are expected. |
+| `vt_nats_publish_total{stream, outcome}` | Per-stream publish health (`ok` / `error`). |
+| `vt_nats_consume_total{stream, outcome}` | Consume outcomes (`ack`, `nak`, `dlq`). A non-zero `dlq` rate means poison messages are accumulating - inspect with `triggers-dlq list`. |
+| `vt_nats_eval_latency_seconds{stream, outcome}` | Histogram, JetStream timestamp to handler return. SLO surface. |
+| `vt_state_cas_conflicts_total{bucket, outcome}` | Concurrent writers on the same `(trigger, vehicle)`. `retry` = resolved on retry; `fallback` = persistent, ended in unconditional Put. A steady non-zero rate means duplicate webhook fires are happening; receivers must dedup via the deterministic CloudEvent ID. |
+| `vt_state_decode_errors_total{bucket}` | KV record JSON decode failures. Non-zero = schema mismatch or corruption. |
+| `vt_tokenexchange_cache_total{outcome}` | Permission cache outcomes. Steady-state hit rate should be > 90%. Spikes in `miss` at autoscale events are expected. |
 
 ---
 
@@ -102,7 +102,7 @@ Verify with `/health` and `triggers-state dump` / `triggers-dlq list`.
 
 ### Webhook deliveries silently failing
 
-1. Check `vehicle_triggers_nats_consume_total{outcome="dlq"}` rate.
+1. Check `vt_nats_consume_total{outcome="dlq"}` rate.
 2. `triggers-dlq list` to see what's poisoned, `triggers-dlq get <seq>` for
    one record.
 3. If failures are receiver-side and resolved, `triggers-dlq replay --all`.
@@ -118,7 +118,7 @@ fix.
 
 ### Token-exchange cache hit rate drops
 
-`vehicle_triggers_tokenexchange_cache_total{outcome=miss}` rate spikes
+`vt_tokenexchange_cache_total{outcome=miss}` rate spikes
 typically happen at autoscale-up (cold caches on new pods). Sustained drop
 in hit rate means either:
 

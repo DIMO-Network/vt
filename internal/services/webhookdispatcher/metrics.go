@@ -11,28 +11,28 @@ import (
 // deliveryTotal + deliveryLatency cover the actual HTTP dispatch outcome.
 var (
 	queueDepth = promauto.NewGauge(prometheus.GaugeOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "dispatcher",
 		Name:      "queue_depth",
 		Help:      "Current number of jobs waiting in the dispatcher queue.",
 	})
 
 	queueFull = promauto.NewCounter(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "dispatcher",
 		Name:      "queue_full_total",
 		Help:      "Number of Enqueue rejections due to a full queue. Each rejection naks the inbound JetStream message.",
 	})
 
 	deliveryTotal = promauto.NewCounterVec(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "dispatcher",
 		Name:      "delivery_total",
 		Help:      "Webhook delivery outcomes from the dispatcher path (ok|error).",
 	}, []string{"outcome"})
 
 	deliveryLatency = promauto.NewHistogramVec(prometheus.HistogramOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "dispatcher",
 		Name:      "delivery_latency_seconds",
 		Help:      "Wall clock from dispatcher job start to receiver response.",
@@ -40,7 +40,7 @@ var (
 	}, []string{"outcome"})
 
 	retryTotal = promauto.NewCounter(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "dispatcher",
 		Name:      "retry_total",
 		Help:      "Number of in-worker retry attempts (does not count the first attempt). High rates indicate flaky receivers.",

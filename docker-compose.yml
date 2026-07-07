@@ -6,7 +6,7 @@ services:
     environment:
       - POSTGRES_USER=dimo
       - POSTGRES_PASSWORD=dimo
-      - POSTGRES_DB=vehicle_triggers_api
+      - POSTGRES_DB=vt
 
   nats:
     image: nats:2.11-alpine

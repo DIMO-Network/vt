@@ -12,14 +12,14 @@ import (
 // endpoint (server-garage's monserver registers the default registry).
 var (
 	publishTotal = promauto.NewCounterVec(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "nats",
 		Name:      "publish_total",
 		Help:      "Number of JetStream publishes, labeled by stream and outcome.",
 	}, []string{"stream", "outcome"})
 
 	consumeTotal = promauto.NewCounterVec(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "nats",
 		Name:      "consume_total",
 		Help:      "Number of JetStream messages processed, labeled by stream and outcome (ack|nak|dlq).",
@@ -30,7 +30,7 @@ var (
 	// returns. It includes our parse + CEL eval + webhook dispatch. SLO
 	// surface lives here.
 	evalLatency = promauto.NewHistogramVec(prometheus.HistogramOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "nats",
 		Name:      "eval_latency_seconds",
 		Help:      "Time from JetStream message timestamp to handler return.",

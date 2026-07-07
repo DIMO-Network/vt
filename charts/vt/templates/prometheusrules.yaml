@@ -16,20 +16,20 @@ spec:
         # R from PROD_HARDENING_V2: any audit drop is a billing miscount.
         # Alert on any non-zero rate over a 5-minute window so we catch
         # sustained underrun without firing on single-tick blips.
-        - alert: VehicleTriggersAuditDropped
-          expr: rate(vehicle_triggers_audit_dropped_total[5m]) > 0
+        - alert: VtAuditDropped
+          expr: rate(vt_audit_dropped_total[5m]) > 0
           for: 2m
           labels:
             severity: warning
             service: vt
           annotations:
             summary: "Audit records dropping (billing miscount)"
-            description: "vehicle_triggers_audit_dropped_total has a non-zero rate; downstream billing aggregation will undercount. Raise NATS_AUDIT_QUEUE_SIZE or NATS_AUDIT_WORKERS."
+            description: "vt_audit_dropped_total has a non-zero rate; downstream billing aggregation will undercount. Raise NATS_AUDIT_QUEUE_SIZE or NATS_AUDIT_WORKERS."
         # Dispatcher queue-full is backpressure made visible. Sustained
         # rate means we should scale workers / pods or rate-limit the
         # offending receiver.
-        - alert: VehicleTriggersDispatcherQueueFull
-          expr: rate(vehicle_triggers_dispatcher_queue_full_total[5m]) > 0
+        - alert: VtDispatcherQueueFull
+          expr: rate(vt_dispatcher_queue_full_total[5m]) > 0
           for: 5m
           labels:
             severity: warning
@@ -39,8 +39,8 @@ spec:
             description: "Dispatcher Enqueue is rejecting jobs; messages are being naked and risk DLQing. Raise NATS_DISPATCHER_WORKERS / NATS_DISPATCHER_QUEUE_SIZE or scale out."
         # DLQ accumulation = sustained poison or a chain of queue-full naks
         # (mitigated by ErrBackpressure handling but still possible).
-        - alert: VehicleTriggersDLQAccumulating
-          expr: rate(vehicle_triggers_nats_consume_total{outcome="dlq"}[10m]) > 0
+        - alert: VtDLQAccumulating
+          expr: rate(vt_nats_consume_total{outcome="dlq"}[10m]) > 0
           for: 10m
           labels:
             severity: warning
@@ -50,7 +50,7 @@ spec:
             description: "Messages are landing in the DLQ stream. Inspect with `triggers-dlq list`; replay or purge as appropriate."
         # /health failure means stream-level health check is failing -
         # JetStream cluster degradation, not just connection liveness.
-        - alert: VehicleTriggersHealthCheckFailing
+        - alert: VtHealthCheckFailing
           expr: probe_success{job=~".*vt.*"} == 0
           for: 5m
           labels:

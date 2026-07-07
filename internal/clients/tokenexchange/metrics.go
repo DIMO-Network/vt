@@ -10,7 +10,7 @@ import (
 // token-exchange, a hit is a map lookup. We track outcomes so capacity
 // planning can see warm-up spikes after autoscale events.
 var cacheTotal = promauto.NewCounterVec(prometheus.CounterOpts{
-	Namespace: "vehicle_triggers",
+	Namespace: "vt",
 	Subsystem: "tokenexchange",
 	Name:      "cache_total",
 	Help:      "Token-exchange permission cache outcomes. hit = served from local cache, miss = backed gRPC succeeded and cached, error = gRPC failed.",

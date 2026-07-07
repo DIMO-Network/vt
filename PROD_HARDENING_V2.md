@@ -64,11 +64,11 @@ These are real bugs or readiness gaps that will bite on first cutover attempt.
 
 ### Operational
 
-- [x] **E. Audit-side PublishAsync block telemetry.** Our queue is bounded; but once a worker calls `js.PublishAsync`, that can **block** when JetStream's own `max_pending=4000` is exhausted. Worker goroutines park. We don't track time-blocked. Add a histogram `vehicle_triggers_audit_publish_blocked_seconds`. Effort: 1h. File: `internal/services/auditqueue/auditqueue.go`.
+- [x] **E. Audit-side PublishAsync block telemetry.** Our queue is bounded; but once a worker calls `js.PublishAsync`, that can **block** when JetStream's own `max_pending=4000` is exhausted. Worker goroutines park. We don't track time-blocked. Add a histogram `vt_audit_publish_blocked_seconds`. Effort: 1h. File: `internal/services/auditqueue/auditqueue.go`.
 
 - [x] **J. `webhookcache` 5-min refresh goroutine leaks after shutdown.** `range ticker.C` with no ctx check; never exits. Minor but signals shutdown discipline gap. Fix: select on ctx.Done() inside the loop. Effort: 15m. File: `internal/services/webhookcache/webhook_cache.go` (or actually `internal/app/app.go::startWebhookCache`).
 
-- [x] **K. Decode error counter without payload context.** `vehicle_triggers_state_decode_errors_total` ticks; nothing logs the malformed body. Add a sampled debug log (1 in 100) with first 200 bytes. Effort: 30m. Files: `internal/services/triggerevaluator/trigger_evaluator.go::lookupPreviousSignal` / `lookupPreviousEvent`.
+- [x] **K. Decode error counter without payload context.** `vt_state_decode_errors_total` ticks; nothing logs the malformed body. Add a sampled debug log (1 in 100) with first 200 bytes. Effort: 30m. Files: `internal/services/triggerevaluator/trigger_evaluator.go::lookupPreviousSignal` / `lookupPreviousEvent`.
 
 ### Security
 
@@ -95,14 +95,14 @@ These are real bugs or readiness gaps that will bite on first cutover attempt.
 
 - [x] **R. Audit drops are silent billing miscounts.** Counter exists; no alert. Add a Prometheus alert rule template in `OPERATIONS.md`:
   ```
-  rate(vehicle_triggers_audit_dropped_total[5m]) > 0
+  rate(vt_audit_dropped_total[5m]) > 0
   ```
   fires at any drop. Effort: 30m. File: `OPERATIONS.md` + the chart's ServiceMonitor.
 
 - [x] **S. Bridge mode does 2N JetStream ops per Kafka message.** Acceptable transitional cost; defined cutover acceptance criteria here so it doesn't become permanent:
 
   - **Trigger A**: `NATS_MODE=primary` runs in prod >= 90 days.
-  - **Trigger B**: aggregate publish + ack JetStream operations driven by the bridge cost more than 30% of the cluster's measured budget (compare `rate(vehicle_triggers_nats_publish_total{stream="DIMO_SIGNALS"})` × 2 against published cluster ceiling).
+  - **Trigger B**: aggregate publish + ack JetStream operations driven by the bridge cost more than 30% of the cluster's measured budget (compare `rate(vt_nats_publish_total{stream="DIMO_SIGNALS"})` × 2 against published cluster ceiling).
 
   When either trigger fires, escalate to DIS team for native-publish cutover. The work on our side is just flipping `NATS_MODE=exclusive`; the gating action is DIS publishing to `dimo.signals.>` directly. Documented this checkpoint in `SCALING.md` cross-region section neighborhood.
 
@@ -129,13 +129,13 @@ Before flipping `NATS_MODE=exclusive` in **prod**:
 
 | Metric | Watch for |
 |---|---|
-| `vehicle_triggers_state_cas_conflicts_total` | non-zero rate → replica race; tells customers to dedup |
-| `vehicle_triggers_state_decode_errors_total` | non-zero → schema mismatch / corruption |
-| `vehicle_triggers_dispatcher_queue_full_total` | non-zero → bump workers / queue / scale out |
-| `vehicle_triggers_audit_dropped_total` | non-zero → billing data loss; alert |
-| `vehicle_triggers_nats_consume_total{outcome="dlq"}` | non-zero → poison or D-class queue-full nak chain |
-| `vehicle_triggers_nats_eval_latency_seconds` p99 | SLO surface |
-| `vehicle_triggers_tokenexchange_cache_total{outcome="hit"}` rate | < 85% → permissions cache cold; consider shared KV cache |
+| `vt_state_cas_conflicts_total` | non-zero rate → replica race; tells customers to dedup |
+| `vt_state_decode_errors_total` | non-zero → schema mismatch / corruption |
+| `vt_dispatcher_queue_full_total` | non-zero → bump workers / queue / scale out |
+| `vt_audit_dropped_total` | non-zero → billing data loss; alert |
+| `vt_nats_consume_total{outcome="dlq"}` | non-zero → poison or D-class queue-full nak chain |
+| `vt_nats_eval_latency_seconds` p99 | SLO surface |
+| `vt_tokenexchange_cache_total{outcome="hit"}` rate | < 85% → permissions cache cold; consider shared KV cache |
 
 ---
 

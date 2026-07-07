@@ -9,7 +9,7 @@ env:
   MON_PORT: '8888'
   LOG_LEVEL: info
   DB_PORT: '5432'
-  DB_NAME: vehicle_triggers_api
+  DB_NAME: vt
   DB_MAX_OPEN_CONNECTIONS: '100'
   DB_MAX_IDLE_CONNECTIONS: '30'
   SERVICE_NAME: vt

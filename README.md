@@ -42,7 +42,7 @@ To regenerate models:
 
 # Running locally
 
-- in your postgres: `create database vehicle_triggers_api with owner dimo;` make sure you have user `dimo` setup in your local db.
+- in your postgres: `create database vt with owner dimo;` make sure you have user `dimo` setup in your local db.
 - check to see if kafka is installed locally `brew services list`
 - install kafka with brew services
 - list all topics: `/opt/homebrew/opt/kafka/bin/kafka-topics --list --bootstrap-server localhost:9092`

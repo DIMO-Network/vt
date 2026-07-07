@@ -157,20 +157,20 @@ var TriggerWhere = struct {
 	DisplayName             whereHelperstring
 	SigningSecret           whereHelpernull_String
 }{
-	ID:                      whereHelperstring{field: "\"vehicle_triggers_api\".\"triggers\".\"id\""},
-	Service:                 whereHelperstring{field: "\"vehicle_triggers_api\".\"triggers\".\"service\""},
-	MetricName:              whereHelperstring{field: "\"vehicle_triggers_api\".\"triggers\".\"metric_name\""},
-	Condition:               whereHelperstring{field: "\"vehicle_triggers_api\".\"triggers\".\"condition\""},
-	TargetURI:               whereHelperstring{field: "\"vehicle_triggers_api\".\"triggers\".\"target_uri\""},
-	CooldownPeriod:          whereHelperint{field: "\"vehicle_triggers_api\".\"triggers\".\"cooldown_period\""},
-	DeveloperLicenseAddress: whereHelper__byte{field: "\"vehicle_triggers_api\".\"triggers\".\"developer_license_address\""},
-	CreatedAt:               whereHelpertime_Time{field: "\"vehicle_triggers_api\".\"triggers\".\"created_at\""},
-	UpdatedAt:               whereHelpertime_Time{field: "\"vehicle_triggers_api\".\"triggers\".\"updated_at\""},
-	Status:                  whereHelperstring{field: "\"vehicle_triggers_api\".\"triggers\".\"status\""},
-	Description:             whereHelpernull_String{field: "\"vehicle_triggers_api\".\"triggers\".\"description\""},
-	FailureCount:            whereHelperint{field: "\"vehicle_triggers_api\".\"triggers\".\"failure_count\""},
-	DisplayName:             whereHelperstring{field: "\"vehicle_triggers_api\".\"triggers\".\"display_name\""},
-	SigningSecret:           whereHelpernull_String{field: "\"vehicle_triggers_api\".\"triggers\".\"signing_secret\""},
+	ID:                      whereHelperstring{field: "\"vt\".\"triggers\".\"id\""},
+	Service:                 whereHelperstring{field: "\"vt\".\"triggers\".\"service\""},
+	MetricName:              whereHelperstring{field: "\"vt\".\"triggers\".\"metric_name\""},
+	Condition:               whereHelperstring{field: "\"vt\".\"triggers\".\"condition\""},
+	TargetURI:               whereHelperstring{field: "\"vt\".\"triggers\".\"target_uri\""},
+	CooldownPeriod:          whereHelperint{field: "\"vt\".\"triggers\".\"cooldown_period\""},
+	DeveloperLicenseAddress: whereHelper__byte{field: "\"vt\".\"triggers\".\"developer_license_address\""},
+	CreatedAt:               whereHelpertime_Time{field: "\"vt\".\"triggers\".\"created_at\""},
+	UpdatedAt:               whereHelpertime_Time{field: "\"vt\".\"triggers\".\"updated_at\""},
+	Status:                  whereHelperstring{field: "\"vt\".\"triggers\".\"status\""},
+	Description:             whereHelpernull_String{field: "\"vt\".\"triggers\".\"description\""},
+	FailureCount:            whereHelperint{field: "\"vt\".\"triggers\".\"failure_count\""},
+	DisplayName:             whereHelperstring{field: "\"vt\".\"triggers\".\"display_name\""},
+	SigningSecret:           whereHelpernull_String{field: "\"vt\".\"triggers\".\"signing_secret\""},
 }
 
 // TriggerRels is where relationship names are stored.
@@ -549,7 +549,7 @@ func (o *Trigger) TriggerLogs(mods ...qm.QueryMod) triggerLogQuery {
 	}
 
 	queryMods = append(queryMods,
-		qm.Where("\"vehicle_triggers_api\".\"trigger_logs\".\"trigger_id\"=?", o.ID),
+		qm.Where("\"vt\".\"trigger_logs\".\"trigger_id\"=?", o.ID),
 	)
 
 	return TriggerLogs(queryMods...)
@@ -563,7 +563,7 @@ func (o *Trigger) VehicleSubscriptions(mods ...qm.QueryMod) vehicleSubscriptionQ
 	}
 
 	queryMods = append(queryMods,
-		qm.Where("\"vehicle_triggers_api\".\"vehicle_subscriptions\".\"trigger_id\"=?", o.ID),
+		qm.Where("\"vt\".\"vehicle_subscriptions\".\"trigger_id\"=?", o.ID),
 	)
 
 	return VehicleSubscriptions(queryMods...)
@@ -624,8 +624,8 @@ func (triggerL) LoadTriggerLogs(ctx context.Context, e boil.ContextExecutor, sin
 	}
 
 	query := NewQuery(
-		qm.From(`vehicle_triggers_api.trigger_logs`),
-		qm.WhereIn(`vehicle_triggers_api.trigger_logs.trigger_id in ?`, argsSlice...),
+		qm.From(`vt.trigger_logs`),
+		qm.WhereIn(`vt.trigger_logs.trigger_id in ?`, argsSlice...),
 	)
 	if mods != nil {
 		mods.Apply(query)
@@ -737,8 +737,8 @@ func (triggerL) LoadVehicleSubscriptions(ctx context.Context, e boil.ContextExec
 	}
 
 	query := NewQuery(
-		qm.From(`vehicle_triggers_api.vehicle_subscriptions`),
-		qm.WhereIn(`vehicle_triggers_api.vehicle_subscriptions.trigger_id in ?`, argsSlice...),
+		qm.From(`vt.vehicle_subscriptions`),
+		qm.WhereIn(`vt.vehicle_subscriptions.trigger_id in ?`, argsSlice...),
 	)
 	if mods != nil {
 		mods.Apply(query)
@@ -809,7 +809,7 @@ func (o *Trigger) AddTriggerLogs(ctx context.Context, exec boil.ContextExecutor,
 			}
 		} else {
 			updateQuery := fmt.Sprintf(
-				"UPDATE \"vehicle_triggers_api\".\"trigger_logs\" SET %s WHERE %s",
+				"UPDATE \"vt\".\"trigger_logs\" SET %s WHERE %s",
 				strmangle.SetParamNames("\"", "\"", 1, []string{"trigger_id"}),
 				strmangle.WhereClause("\"", "\"", 2, triggerLogPrimaryKeyColumns),
 			)
@@ -862,7 +862,7 @@ func (o *Trigger) AddVehicleSubscriptions(ctx context.Context, exec boil.Context
 			}
 		} else {
 			updateQuery := fmt.Sprintf(
-				"UPDATE \"vehicle_triggers_api\".\"vehicle_subscriptions\" SET %s WHERE %s",
+				"UPDATE \"vt\".\"vehicle_subscriptions\" SET %s WHERE %s",
 				strmangle.SetParamNames("\"", "\"", 1, []string{"trigger_id"}),
 				strmangle.WhereClause("\"", "\"", 2, vehicleSubscriptionPrimaryKeyColumns),
 			)
@@ -903,10 +903,10 @@ func (o *Trigger) AddVehicleSubscriptions(ctx context.Context, exec boil.Context
 
 // Triggers retrieves all the records using an executor.
 func Triggers(mods ...qm.QueryMod) triggerQuery {
-	mods = append(mods, qm.From("\"vehicle_triggers_api\".\"triggers\""))
+	mods = append(mods, qm.From("\"vt\".\"triggers\""))
 	q := NewQuery(mods...)
 	if len(queries.GetSelect(q)) == 0 {
-		queries.SetSelect(q, []string{"\"vehicle_triggers_api\".\"triggers\".*"})
+		queries.SetSelect(q, []string{"\"vt\".\"triggers\".*"})
 	}
 
 	return triggerQuery{q}
@@ -922,7 +922,7 @@ func FindTrigger(ctx context.Context, exec boil.ContextExecutor, iD string, sele
 		sel = strings.Join(strmangle.IdentQuoteSlice(dialect.LQ, dialect.RQ, selectCols), ",")
 	}
 	query := fmt.Sprintf(
-		"select %s from \"vehicle_triggers_api\".\"triggers\" where \"id\"=$1", sel,
+		"select %s from \"vt\".\"triggers\" where \"id\"=$1", sel,
 	)
 
 	q := queries.Raw(query, iD)
@@ -989,9 +989,9 @@ func (o *Trigger) Insert(ctx context.Context, exec boil.ContextExecutor, columns
 			return err
 		}
 		if len(wl) != 0 {
-			cache.query = fmt.Sprintf("INSERT INTO \"vehicle_triggers_api\".\"triggers\" (\"%s\") %%sVALUES (%s)%%s", strings.Join(wl, "\",\""), strmangle.Placeholders(dialect.UseIndexPlaceholders, len(wl), 1, 1))
+			cache.query = fmt.Sprintf("INSERT INTO \"vt\".\"triggers\" (\"%s\") %%sVALUES (%s)%%s", strings.Join(wl, "\",\""), strmangle.Placeholders(dialect.UseIndexPlaceholders, len(wl), 1, 1))
 		} else {
-			cache.query = "INSERT INTO \"vehicle_triggers_api\".\"triggers\" %sDEFAULT VALUES%s"
+			cache.query = "INSERT INTO \"vt\".\"triggers\" %sDEFAULT VALUES%s"
 		}
 
 		var queryOutput, queryReturning string
@@ -1063,7 +1063,7 @@ func (o *Trigger) Update(ctx context.Context, exec boil.ContextExecutor, columns
 			return 0, errors.New("models: unable to update triggers, could not build whitelist")
 		}
 
-		cache.query = fmt.Sprintf("UPDATE \"vehicle_triggers_api\".\"triggers\" SET %s WHERE %s",
+		cache.query = fmt.Sprintf("UPDATE \"vt\".\"triggers\" SET %s WHERE %s",
 			strmangle.SetParamNames("\"", "\"", 1, wl),
 			strmangle.WhereClause("\"", "\"", len(wl)+1, triggerPrimaryKeyColumns),
 		)
@@ -1144,7 +1144,7 @@ func (o TriggerSlice) UpdateAll(ctx context.Context, exec boil.ContextExecutor, 
 		args = append(args, pkeyArgs...)
 	}
 
-	sql := fmt.Sprintf("UPDATE \"vehicle_triggers_api\".\"triggers\" SET %s WHERE %s",
+	sql := fmt.Sprintf("UPDATE \"vt\".\"triggers\" SET %s WHERE %s",
 		strmangle.SetParamNames("\"", "\"", 1, colNames),
 		strmangle.WhereClauseRepeated(string(dialect.LQ), string(dialect.RQ), len(colNames)+1, triggerPrimaryKeyColumns, len(o)))
 
@@ -1248,7 +1248,7 @@ func (o *Trigger) Upsert(ctx context.Context, exec boil.ContextExecutor, updateO
 			conflict = make([]string, len(triggerPrimaryKeyColumns))
 			copy(conflict, triggerPrimaryKeyColumns)
 		}
-		cache.query = buildUpsertQueryPostgres(dialect, "\"vehicle_triggers_api\".\"triggers\"", updateOnConflict, ret, update, conflict, insert, opts...)
+		cache.query = buildUpsertQueryPostgres(dialect, "\"vt\".\"triggers\"", updateOnConflict, ret, update, conflict, insert, opts...)
 
 		cache.valueMapping, err = queries.BindMapping(triggerType, triggerMapping, insert)
 		if err != nil {
@@ -1307,7 +1307,7 @@ func (o *Trigger) Delete(ctx context.Context, exec boil.ContextExecutor) (int64,
 	}
 
 	args := queries.ValuesFromMapping(reflect.Indirect(reflect.ValueOf(o)), triggerPrimaryKeyMapping)
-	sql := "DELETE FROM \"vehicle_triggers_api\".\"triggers\" WHERE \"id\"=$1"
+	sql := "DELETE FROM \"vt\".\"triggers\" WHERE \"id\"=$1"
 
 	if boil.IsDebug(ctx) {
 		writer := boil.DebugWriterFrom(ctx)
@@ -1372,7 +1372,7 @@ func (o TriggerSlice) DeleteAll(ctx context.Context, exec boil.ContextExecutor) 
 		args = append(args, pkeyArgs...)
 	}
 
-	sql := "DELETE FROM \"vehicle_triggers_api\".\"triggers\" WHERE " +
+	sql := "DELETE FROM \"vt\".\"triggers\" WHERE " +
 		strmangle.WhereClauseRepeated(string(dialect.LQ), string(dialect.RQ), 1, triggerPrimaryKeyColumns, len(o))
 
 	if boil.IsDebug(ctx) {
@@ -1427,7 +1427,7 @@ func (o *TriggerSlice) ReloadAll(ctx context.Context, exec boil.ContextExecutor)
 		args = append(args, pkeyArgs...)
 	}
 
-	sql := "SELECT \"vehicle_triggers_api\".\"triggers\".* FROM \"vehicle_triggers_api\".\"triggers\" WHERE " +
+	sql := "SELECT \"vt\".\"triggers\".* FROM \"vt\".\"triggers\" WHERE " +
 		strmangle.WhereClauseRepeated(string(dialect.LQ), string(dialect.RQ), 1, triggerPrimaryKeyColumns, len(*o))
 
 	q := queries.Raw(sql, args...)
@@ -1445,7 +1445,7 @@ func (o *TriggerSlice) ReloadAll(ctx context.Context, exec boil.ContextExecutor)
 // TriggerExists checks if the Trigger row exists.
 func TriggerExists(ctx context.Context, exec boil.ContextExecutor, iD string) (bool, error) {
 	var exists bool
-	sql := "select exists(select 1 from \"vehicle_triggers_api\".\"triggers\" where \"id\"=$1 limit 1)"
+	sql := "select exists(select 1 from \"vt\".\"triggers\" where \"id\"=$1 limit 1)"
 
 	if boil.IsDebug(ctx) {
 		writer := boil.DebugWriterFrom(ctx)

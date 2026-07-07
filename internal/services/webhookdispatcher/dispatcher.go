@@ -425,7 +425,7 @@ func (d *Dispatcher) publishAudit(j Job) {
 	}
 	// Bounded by the AuditTimeout so even sync-mode setups don't deadlock if
 	// the publisher wedges; queue-backed publishers reject on overflow
-	// internally, observable via vehicle_triggers_audit_dropped_total.
+	// internally, observable via vt_audit_dropped_total.
 	bgCtx, cancel := context.WithTimeout(context.Background(), d.cfg.AuditTimeout)
 	defer cancel()
 	if err := d.audit.PublishTriggerFired(bgCtx, devLicense, record); err != nil {

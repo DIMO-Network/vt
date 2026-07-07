@@ -19,7 +19,7 @@ starting line, not a blank page.
 
 ### Trigger
 
-`vehicle_triggers_nats_publish_total{stream="DIMO_SIGNALS"}` rate sustained
+`vt_nats_publish_total{stream="DIMO_SIGNALS"}` rate sustained
 above **~40k msg/s** for more than 1h, **or** `nats stream report` shows
 `bytes` growth outpacing storage budget.
 
@@ -73,7 +73,7 @@ Per-tenant or per-developer sharding — that's affinity routing (next).
 
 ### Trigger
 
-`vehicle_triggers_tokenexchange_cache_total{outcome="miss"}` rate stays
+`vt_tokenexchange_cache_total{outcome="miss"}` rate stays
 above ~5% **and** webhook delivery p99 climbs because connection pools
 keep going cold.
 
@@ -122,7 +122,7 @@ separate dispatcher service.
 ### Trigger
 
 Number of distinct webhook `metricName` values exceeds ~1,000 **and**
-`vehicle_triggers_nats_consume_total{stream="DIMO_SIGNALS"}` shows most
+`vt_nats_consume_total{stream="DIMO_SIGNALS"}` shows most
 messages have no matching subscription (i.e. we're spending CPU on
 payloads no one cares about).
 
@@ -172,7 +172,7 @@ design.
 
 ### Trigger
 
-`vehicle_triggers_tokenexchange_cache_total{outcome="hit"}` cache hit
+`vt_tokenexchange_cache_total{outcome="hit"}` cache hit
 rate drops below ~85% steady state, **and** autoscale-up events cause
 visible token-exchange-api gRPC RTT spikes for >2 minutes.
 

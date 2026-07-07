@@ -37,7 +37,7 @@ on receive(webhook):
   return 200
 ```
 
-`vehicle_triggers_state_cas_conflicts_total{outcome="fallback"}` ticking on
+`vt_state_cas_conflicts_total{outcome="fallback"}` ticking on
 our side is the public symptom that duplicates are reaching your endpoint.
 If your endpoint isn't dedup'ing on `webhookId`, your downstream side-effects
 WILL execute twice on any meaningful cluster event.

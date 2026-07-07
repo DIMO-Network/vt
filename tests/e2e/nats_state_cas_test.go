@@ -70,7 +70,7 @@ func TestTriggerStateCAS(t *testing.T) {
 			snap, _ := json.Marshal(map[string]int{"i": i + 100})
 			// Errors are not asserted here - the CAS-with-fallback contract
 			// means concurrent writers don't surface errors; instead the
-			// vehicle_triggers_state_cas_conflicts_total counter ticks.
+			// vt_state_cas_conflicts_total counter ticks.
 			_ = store.RecordFire(ctx, triggerID, metric, did, time.Now(), snap)
 		}(i)
 	}

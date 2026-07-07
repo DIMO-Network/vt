@@ -20,14 +20,14 @@ var sampledErrors atomic.Uint64
 
 var (
 	casConflicts = promauto.NewCounterVec(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "state",
 		Name:      "cas_conflicts_total",
 		Help:      "Number of CAS conflicts observed on the per-trigger state bucket. A non-zero rate means two replicas raced on the same (trigger, vehicle); see PROD_HARDENING.md for the receiver-dedup contract.",
 	}, []string{"bucket", "outcome"})
 
 	decodeErrors = promauto.NewCounterVec(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "state",
 		Name:      "decode_errors_total",
 		Help:      "Number of KV records the service failed to JSON-decode. A non-zero rate means writers and readers disagree on the schema or the bucket has corruption.",

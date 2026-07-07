@@ -11,35 +11,35 @@ import (
 // stalled.
 var (
 	queueDepth = promauto.NewGauge(prometheus.GaugeOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "audit",
 		Name:      "queue_depth",
 		Help:      "Current number of audit records waiting in the queue.",
 	})
 
 	droppedTotal = promauto.NewCounter(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "audit",
 		Name:      "dropped_total",
 		Help:      "Number of audit records dropped because the queue was full. Each drop is a billing miscount; alarm on this.",
 	})
 
 	publishedTotal = promauto.NewCounter(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "audit",
 		Name:      "published_total",
 		Help:      "Number of audit records successfully published to the audit stream.",
 	})
 
 	errorTotal = promauto.NewCounter(prometheus.CounterOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "audit",
 		Name:      "publish_errors_total",
 		Help:      "Number of audit publish attempts that returned an error from PublishTriggerFired.",
 	})
 
 	publishBlocked = promauto.NewHistogram(prometheus.HistogramOpts{
-		Namespace: "vehicle_triggers",
+		Namespace: "vt",
 		Subsystem: "audit",
 		Name:      "publish_blocked_seconds",
 		Help:      "Time the audit publisher's call to PublishTriggerFired spent blocked. High values mean JetStream-side back-pressure is now upstream of our queue (max_pending exhausted).",

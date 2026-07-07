@@ -110,5 +110,5 @@ func TestQueuePublishErrorObservable(t *testing.T) {
 	require.Eventually(t, func() bool { return p.calls.Load() == 1 }, time.Second, 5*time.Millisecond)
 	cancel()
 	// Errors don't surface in Submit return; ops sees them via
-	// vehicle_triggers_audit_publish_errors_total.
+	// vt_audit_publish_errors_total.
 }
