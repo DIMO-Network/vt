@@ -455,7 +455,12 @@ retryLoop:
 			return
 		}
 		lastErr = err
-		if d.hostBreaker != nil {
+		// Only a TRANSPORT failure (host unreachable) counts against the host
+		// circuit breaker. An HTTP-status failure (4xx/5xx) means the host
+		// responded, so it must NOT trip the shared per-host breaker and fast-fail
+		// a healthy sibling trigger pointing at the same host (finding #4a). The
+		// per-trigger gate + FailureCount still advance for every failure in onFailure.
+		if d.hostBreaker != nil && errors.Is(err, webhooksender.ErrUnreachable) {
 			d.hostBreaker.RecordFailure(host)
 		}
 		// Permanent errors (4xx other than 408/425/429) won't recover on

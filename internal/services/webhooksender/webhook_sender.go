@@ -59,6 +59,13 @@ const (
 // and per-host rate-limit tokens on a broken receiver.
 var ErrPermanent = errors.New("webhook permanent failure")
 
+// ErrUnreachable wraps a TRANSPORT-level send failure — the request never got an HTTP
+// response (connection refused/reset, DNS failure, TLS handshake failure, dial/response
+// timeout). It is distinct from an HTTP-status failure (the host responded, but that
+// endpoint returned 4xx/5xx): the host circuit breaker must trip only on unreachability,
+// so a single trigger's 5xx cannot fast-fail a healthy sibling trigger on the same host.
+var ErrUnreachable = errors.New("webhook host unreachable")
+
 // isRetryableStatus returns false for 4xx that won't recover on retry. We
 // keep 408 (Request Timeout), 425 (Too Early), and 429 (Too Many Requests)
 // retryable because they signal "try again later," not "request is broken."
@@ -160,7 +167,7 @@ func (w *WebhookSender) SendWebhook(ctx context.Context, t *models.Trigger, payl
 	if err != nil {
 		return richerrors.Error{
 			Code: WebhookFailureCode,
-			Err:  fmt.Errorf("failed to POST to webhook: %w", err),
+			Err:  fmt.Errorf("%w: failed to POST to webhook: %w", ErrUnreachable, err),
 		}
 	}
 	defer resp.Body.Close() // nolint:errcheck

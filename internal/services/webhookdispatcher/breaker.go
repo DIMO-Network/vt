@@ -11,6 +11,11 @@ import (
 // sizing knob.
 const DefaultBreakerMaxKeys = 8192
 
+// DefaultBreakerCooldown is the fallback open duration when a non-positive cooldown is
+// passed. A zero cooldown would make a tripped key close on the very next check (openUntil
+// == now), silently disabling the breaker — so NewBreaker coerces it (finding #4c).
+const DefaultBreakerCooldown = 30 * time.Second
+
 // Breaker is a bounded, concurrency-safe keyed circuit breaker shared by the
 // two finding-#3 fault-isolation mechanisms:
 //
@@ -52,6 +57,9 @@ func NewBreaker(threshold int, cooldown time.Duration, maxKeys int) *Breaker {
 	}
 	if maxKeys < 1 {
 		maxKeys = DefaultBreakerMaxKeys
+	}
+	if cooldown <= 0 {
+		cooldown = DefaultBreakerCooldown
 	}
 	return &Breaker{
 		entries:   make(map[string]*breakerEntry),

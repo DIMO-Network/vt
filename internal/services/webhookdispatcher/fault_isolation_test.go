@@ -2,6 +2,7 @@ package webhookdispatcher
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -15,12 +16,19 @@ func webhookFailure() error {
 	return richerrors.Error{Code: webhooksender.WebhookFailureCode, Err: errors.New("receiver down")}
 }
 
+// webhookUnreachable is a TRANSPORT-level failure (the host never responded) — the only
+// class that trips the per-host circuit breaker (finding #4a).
+func webhookUnreachable() error {
+	return richerrors.Error{Code: webhooksender.WebhookFailureCode,
+		Err: fmt.Errorf("%w: dial tcp: connection refused", webhooksender.ErrUnreachable)}
+}
+
 // TestDispatcher_HostCircuitBreakerFailsFast proves finding #3(e): once a
-// host has failed enough, further sends to it are skipped instead of parking
+// host is UNREACHABLE enough, further sends to it are skipped instead of parking
 // a worker on a doomed delivery.
 func TestDispatcher_HostCircuitBreakerFailsFast(t *testing.T) {
 	t.Parallel()
-	sender := &fakeSender{err: webhookFailure()}
+	sender := &fakeSender{err: webhookUnreachable()}
 	d := New(Config{
 		Workers:              0, // synchronous: Enqueue runs process inline
 		QueueSize:            1,
@@ -81,7 +89,7 @@ func TestDispatcher_TriggerGateTripsOnFailures(t *testing.T) {
 // toward the trigger gate so a dead target eventually stops being enqueued.
 func TestDispatcher_CircuitOpenSkipAdvancesTriggerGate(t *testing.T) {
 	t.Parallel()
-	sender := &fakeSender{err: webhookFailure()}
+	sender := &fakeSender{err: webhookUnreachable()}
 	gate := NewBreaker(5, time.Minute, 100)
 	d := New(Config{
 		Workers:              0,
@@ -102,4 +110,28 @@ func TestDispatcher_CircuitOpenSkipAdvancesTriggerGate(t *testing.T) {
 	require.EqualValues(t, 2, sender.calls.Load())
 	// All 5 (real failures + fast-fail skips) advanced the trigger gate.
 	require.True(t, gate.Tripped("t-1"), "circuit-open skips must still trip the trigger gate")
+}
+
+// TestDispatcher_HostBreakerIgnoresStatusFailures proves finding #4a: an HTTP-status
+// failure (the host responded 4xx/5xx) must NOT trip the shared per-host circuit breaker,
+// so a broken trigger cannot fast-fail a healthy sibling trigger pointing at the same host.
+func TestDispatcher_HostBreakerIgnoresStatusFailures(t *testing.T) {
+	t.Parallel()
+	sender := &fakeSender{err: webhookFailure()} // host responded with an error status, not unreachable
+	d := New(Config{
+		Workers:              0,
+		QueueSize:            1,
+		MaxFailureCount:      100,
+		RetryAttempts:        0,
+		HostBreakerThreshold: 2, // would trip after 2 if status failures counted
+		BreakerCooldown:      time.Minute,
+	}, sender, nil, nil, nil, zerolog.Nop())
+
+	job := sampleJob()
+	job.Trigger.TargetURI = "https://up-but-erroring.example.com/hook"
+	for i := 0; i < 6; i++ {
+		require.NoError(t, d.Enqueue(t.Context(), job))
+	}
+	require.EqualValues(t, 6, sender.calls.Load(),
+		"a status failure must not open the host breaker — every send still lands, so a sibling on the same host is never fast-failed")
 }

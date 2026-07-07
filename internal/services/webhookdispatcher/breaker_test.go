@@ -100,3 +100,12 @@ func TestBreaker_Bounded(t *testing.T) {
 	b.mu.Unlock()
 	require.LessOrEqual(t, n, 4, "breaker map must stay bounded by maxKeys")
 }
+
+// TestBreaker_CoercesZeroCooldown pins finding #4c: a non-positive cooldown must be
+// coerced to a default, not leave a tripped key silently closed (openUntil == now).
+func TestBreaker_CoercesZeroCooldown(t *testing.T) {
+	t.Parallel()
+	b := NewBreaker(1, 0, 100) // zero cooldown
+	b.RecordFailure("k")
+	require.True(t, b.Tripped("k"), "a zero cooldown must be coerced, not silently disable the breaker")
+}
