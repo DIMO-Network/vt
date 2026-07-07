@@ -1,11 +1,11 @@
 package e2e_test
 
 import (
+	"context"
 	"crypto/tls"
 	"net/http"
 	"os"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/DIMO-Network/vt/internal/config"
@@ -13,12 +13,12 @@ import (
 	"github.com/DIMO-Network/vt/tests"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/require"
 )
 
 var (
-	testServices        *TestServices
-	globalTestContainer sync.Once
-	srvcLock            sync.Mutex
+	testServices *TestServices
+	servicesOnce sync.Once
 )
 
 type TestServices struct {
@@ -26,7 +26,6 @@ type TestServices struct {
 	Auth          *mockAuthServer
 	Postgres      *tests.TestContainer
 	TokenExchange *mockTokenExchangeServer
-	refs          atomic.Int64
 	Settings      config.Settings
 }
 
@@ -46,14 +45,38 @@ func TestMain(m *testing.M) {
 	// refuse to dial loopback. The e2e receivers run on 127.0.0.1, so relax the
 	// guard for the test binary (mirrors WEBHOOK_ALLOW_PRIVATE_TARGETS in dev).
 	safetransport.SetAllowPrivateTargets(true)
-	os.Exit(m.Run())
+
+	code := m.Run()
+
+	// Tear down the shared services once, after every test has finished. Keeping
+	// them alive for the whole package run (rather than ref-counting per test) is
+	// what makes the parallel e2e tests safe: nothing can terminate the shared
+	// postgres container while another test still holds its connection settings.
+	if testServices != nil {
+		testServices.close()
+	}
+	os.Exit(code)
+}
+
+func (tc *TestServices) close() {
+	if tc.Identity != nil {
+		tc.Identity.Close()
+	}
+	if tc.Auth != nil {
+		tc.Auth.Close()
+	}
+	if tc.TokenExchange != nil {
+		tc.TokenExchange.Close()
+	}
+	if tc.Postgres != nil {
+		tc.Postgres.Close()
+	}
 }
 
 func GetTestServices(t *testing.T) *TestServices {
 	t.Helper()
 	tests.SkipIfNoDocker(t)
-	srvcLock.Lock()
-	globalTestContainer.Do(func() {
+	servicesOnce.Do(func() {
 		logger := zerolog.New(os.Stdout).Level(zerolog.WarnLevel)
 		zerolog.DefaultContextLogger = &logger
 		settings := config.Settings{
@@ -69,7 +92,10 @@ func GetTestServices(t *testing.T) *TestServices {
 		testServices = &TestServices{
 			Settings: settings,
 		}
-		var wg sync.WaitGroup
+		var (
+			wg    sync.WaitGroup
+			dbErr error
+		)
 		waitForSetup(t, &wg, func(t *testing.T) {
 			identity := setupIdentityServer(t)
 			testServices.Identity = identity
@@ -80,8 +106,12 @@ func GetTestServices(t *testing.T) *TestServices {
 			testServices.Auth = auth
 			testServices.Settings.JWKKeySetURL = auth.URL() + "/keys"
 		})
-		waitForSetup(t, &wg, func(t *testing.T) {
-			db := tests.SetupTestContainer(t)
+		waitForSetup(t, &wg, func(_ *testing.T) {
+			db, err := tests.NewTestContainer(context.Background())
+			if err != nil {
+				dbErr = err
+				return
+			}
 			testServices.Postgres = db
 			testServices.Settings.DB = db.Settings
 		})
@@ -91,26 +121,11 @@ func GetTestServices(t *testing.T) *TestServices {
 			testServices.TokenExchange = tokenExchange
 		})
 		wg.Wait()
+		// require lives on the test goroutine (unlike the setup goroutines above),
+		// so a container failure fails the triggering test cleanly.
+		require.NoError(t, dbErr)
 	})
-	srvcLock.Unlock()
-	testServices.TeardownIfLastTest(t)
-	testServices.Postgres.TeardownIfLastTest(t)
 	return testServices
-}
-
-func (tc *TestServices) TeardownIfLastTest(t *testing.T) {
-	tc.refs.Add(1)
-	t.Cleanup(func() {
-		refs := tc.refs.Add(-1)
-		if refs != 0 {
-			return
-		}
-		tc.Identity.Close()
-		tc.Auth.Close()
-		tc.TokenExchange.Close()
-		// reset the onceSetup to allow the next test to run if this one is closed
-		globalTestContainer = sync.Once{}
-	})
 }
 
 func waitForSetup(t *testing.T, wg *sync.WaitGroup, setup func(*testing.T)) {
