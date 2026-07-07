@@ -83,6 +83,18 @@ type DispatcherSettings struct {
 	RetryInitialDelay time.Duration `env:"RETRY_INITIAL_DELAY" envDefault:"100ms"`
 	PerHostRPS        float64       `env:"PER_HOST_RPS" envDefault:"0"`
 	PerHostBurst      int           `env:"PER_HOST_BURST" envDefault:"0"`
+	// JobTimeout is the per-job wall-clock cap covering all retry attempts.
+	// Kept below the sender's ~30s http client timeout so a wedged receiver
+	// is cut loose sooner and stops parking a worker (finding #3e).
+	JobTimeout time.Duration `env:"JOB_TIMEOUT" envDefault:"15s"`
+	// HostBreakerThreshold is the consecutive per-host delivery failures that
+	// trip the per-host circuit breaker (finding #3e). 0 uses the dispatcher
+	// default; negative disables the host breaker.
+	HostBreakerThreshold int `env:"HOST_BREAKER_THRESHOLD" envDefault:"5"`
+	// BreakerCooldown is how long a tripped host or trigger breaker stays open
+	// before a half-open trial (findings #3d/#3e). 0 uses the dispatcher
+	// default.
+	BreakerCooldown time.Duration `env:"BREAKER_COOLDOWN" envDefault:"30s"`
 }
 
 // AuditSettings tunes the fire-and-forget audit queue fronting JetStream
