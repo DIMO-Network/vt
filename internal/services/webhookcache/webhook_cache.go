@@ -28,6 +28,11 @@ const (
 type Webhook struct {
 	Trigger *models.Trigger
 	Program cel.Program
+	// ReferencesPrevious is true when the compiled CEL condition reads a
+	// previous* variable (a transition condition). The evaluator uses it to
+	// skip the signal_history / last-fire KV read on the hot path when the
+	// condition doesn't need a prior snapshot.
+	ReferencesPrevious bool
 }
 
 type Repository interface {
@@ -443,12 +448,16 @@ func (wc *WebhookCache) compileTriggersParallel(ctx context.Context, triggerIDs 
 				if triggersrepo.IsSignalService(trigger.Service) {
 					valueType = signals.GetSignalDefinitionOrDefault(signals.BareSignalName(trigger.MetricName), signals.NumberType).ValueType
 				}
-				program, err := celcondition.PrepareCondition(trigger.Service, trigger.Condition, valueType)
+				compiled, err := celcondition.Prepare(trigger.Service, trigger.Condition, valueType)
 				if err != nil {
 					logger.Error().Err(err).Str("trigger_id", trigger.ID).Msg("failed to prepare condition")
 					continue
 				}
-				results <- result{id: id, webhook: &Webhook{Trigger: trigger, Program: program}}
+				results <- result{id: id, webhook: &Webhook{
+					Trigger:            trigger,
+					Program:            compiled.Program,
+					ReferencesPrevious: compiled.ReferencesPrevious,
+				}}
 			}
 		}()
 	}

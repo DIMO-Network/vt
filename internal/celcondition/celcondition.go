@@ -2,6 +2,7 @@ package celcondition
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/DIMO-Network/model-garage/pkg/vss"
@@ -17,6 +18,66 @@ const (
 	CostLimit               = 1_000
 	InterruptCheckFrequency = 1000
 )
+
+// previousVarPrefix is the shared prefix of every CEL variable that carries a
+// prior signal/event snapshot: previousValue, previousValueNumber,
+// previousValueString, previousSource (signals) and previousName,
+// previousDurationNs, previousMetadata (events). A compiled condition that
+// references none of them is not a transition condition, so the evaluator can
+// skip the signal_history / last-fire KV read that supplies those inputs and
+// evaluate against a zero previous value with identical results.
+const previousVarPrefix = "previous"
+
+// Compiled bundles a compiled CEL program with statically-derived metadata the
+// evaluator uses to skip work on the hot path. ReferencesPrevious is computed
+// once here (an AST walk) so per-signal evaluation is a bool check, not a walk.
+type Compiled struct {
+	Program            cel.Program
+	ReferencesPrevious bool
+}
+
+// Prepare compiles a trigger condition and returns the program plus the
+// transition-condition flag. This is the entry point the webhook cache uses;
+// PrepareCondition / PrepareSignalCondition / PrepareEventCondition remain for
+// validation and tests that only need the program.
+func Prepare(serviceName, celCondition, valueType string) (Compiled, error) {
+	switch {
+	case triggersrepo.IsSignalService(serviceName):
+		prg, ast, err := compileSignalCondition(celCondition, valueType)
+		if err != nil {
+			return Compiled{}, err
+		}
+		return Compiled{Program: prg, ReferencesPrevious: referencesPreviousValue(ast)}, nil
+	case triggersrepo.IsEventService(serviceName):
+		prg, ast, err := compileEventCondition(celCondition)
+		if err != nil {
+			return Compiled{}, err
+		}
+		return Compiled{Program: prg, ReferencesPrevious: referencesPreviousValue(ast)}, nil
+	default:
+		return Compiled{}, fmt.Errorf("unknown service name: %s", serviceName)
+	}
+}
+
+// referencesPreviousValue reports whether the type-checked AST reads any
+// previous* variable. On any introspection failure it conservatively returns
+// true so the evaluator never skips a KV read that a transition condition
+// depends on - correctness before the optimization.
+func referencesPreviousValue(ast *cel.Ast) bool {
+	if ast == nil {
+		return true
+	}
+	checked, err := cel.AstToCheckedExpr(ast)
+	if err != nil {
+		return true
+	}
+	for _, r := range checked.GetReferenceMap() {
+		if strings.HasPrefix(r.GetName(), previousVarPrefix) {
+			return true
+		}
+	}
+	return false
+}
 
 // cel.NewEnv allocates several MB per call (type checker, registry,
 // declarations). We previously built a fresh env per trigger compile, which
@@ -79,17 +140,22 @@ func PrepareCondition(serviceName, celCondition string, valueType string) (cel.P
 }
 
 func PrepareEventCondition(celCondition string) (cel.Program, error) {
+	prg, _, err := compileEventCondition(celCondition)
+	return prg, err
+}
+
+func compileEventCondition(celCondition string) (cel.Program, *cel.Ast, error) {
 	env, err := eventEnvOnce()
 	if err != nil {
-		return nil, fmt.Errorf("failed to build event CEL env: %w", err)
+		return nil, nil, fmt.Errorf("failed to build event CEL env: %w", err)
 	}
 	ast, issues := env.Compile(celCondition)
 	if issues != nil && issues.Err() != nil {
-		return nil, issues.Err()
+		return nil, nil, issues.Err()
 	}
 	prg, err := env.Program(ast)
 	if err != nil {
-		return nil, fmt.Errorf("failed to program CEL expression: %w", err)
+		return nil, nil, fmt.Errorf("failed to program CEL expression: %w", err)
 	}
 	vars := map[string]any{
 		"source":             "",
@@ -104,12 +170,12 @@ func PrepareEventCondition(celCondition string) (cel.Program, error) {
 
 	out, _, err := prg.Eval(vars)
 	if err != nil {
-		return nil, fmt.Errorf("failed to evaluate CEL condition: %w", err)
+		return nil, nil, fmt.Errorf("failed to evaluate CEL condition: %w", err)
 	}
 	if out.Type() != celtypes.BoolType {
-		return nil, fmt.Errorf("output type is not bool: %s", out.Type())
+		return nil, nil, fmt.Errorf("output type is not bool: %s", out.Type())
 	}
-	return prg, nil
+	return prg, ast, nil
 }
 
 func EvaluateEventCondition(prg cel.Program, event *vss.Event, previousEvent *vss.Event) (bool, error) {
@@ -188,20 +254,25 @@ func geoDistanceOpt() cel.EnvOption {
 }
 
 func PrepareSignalCondition(celCondition string, valueType string) (cel.Program, error) {
+	prg, _, err := compileSignalCondition(celCondition, valueType)
+	return prg, err
+}
+
+func compileSignalCondition(celCondition string, valueType string) (cel.Program, *cel.Ast, error) {
 	env, err := signalEnv()
 	if err != nil {
-		return nil, fmt.Errorf("failed to build signal CEL env: %w", err)
+		return nil, nil, fmt.Errorf("failed to build signal CEL env: %w", err)
 	}
 	ast, issues := env.Compile(celCondition)
 	if issues != nil && issues.Err() != nil {
-		return nil, issues.Err()
+		return nil, nil, issues.Err()
 	}
 	prg, err := env.Program(ast,
 		cel.CostLimit(CostLimit),
 		cel.InterruptCheckFrequency(InterruptCheckFrequency),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to program CEL expression: %w", err)
+		return nil, nil, fmt.Errorf("failed to program CEL expression: %w", err)
 	}
 	vars := map[string]any{
 		"valueNumber":         0,
@@ -227,17 +298,17 @@ func PrepareSignalCondition(celCondition string, valueType string) (cel.Program,
 		vars["previousValue.longitude"] = 0
 		vars["previousValue.hdop"] = 0
 	default:
-		return nil, fmt.Errorf("unknown value type: %s", valueType)
+		return nil, nil, fmt.Errorf("unknown value type: %s", valueType)
 	}
 
 	out, _, err := prg.Eval(vars)
 	if err != nil {
-		return nil, fmt.Errorf("failed to evaluate CEL condition: %w", err)
+		return nil, nil, fmt.Errorf("failed to evaluate CEL condition: %w", err)
 	}
 	if out.Type() != celtypes.BoolType {
-		return nil, fmt.Errorf("output type is not bool: %s", out.Type())
+		return nil, nil, fmt.Errorf("output type is not bool: %s", out.Type())
 	}
-	return prg, nil
+	return prg, ast, nil
 }
 
 func EvaluateSignalCondition(prg cel.Program, signal, previousSignal *vss.Signal, valueType string) (bool, error) {

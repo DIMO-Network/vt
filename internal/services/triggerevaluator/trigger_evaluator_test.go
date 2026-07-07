@@ -73,7 +73,7 @@ func TestTriggerEvaluator_EvaluateSignalTrigger(t *testing.T) {
 			LastMetric(ctx, signalData.VehicleDID, trigger.MetricName).
 			Return(triggerstate.MetricRecord{LastSnapshot: prev}, true, nil)
 
-		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, signalData)
+		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, true, signalData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.True(t, result.ShouldFire)
@@ -98,7 +98,7 @@ func TestTriggerEvaluator_EvaluateSignalTrigger(t *testing.T) {
 			HasVehiclePermissions(ctx, signalData.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signalData.Def.Permissions).
 			Return(false, nil)
 
-		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, signalData)
+		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, true, signalData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.False(t, result.ShouldFire)
@@ -121,7 +121,7 @@ func TestTriggerEvaluator_EvaluateSignalTrigger(t *testing.T) {
 			HasVehiclePermissions(ctx, signalData.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signalData.Def.Permissions).
 			Return(false, errors.New("permission service error"))
 
-		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, signalData)
+		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, true, signalData)
 		require.Error(t, err)
 		assert.Nil(t, result)
 		richErr, ok := richerrors.AsRichError(err)
@@ -144,6 +144,12 @@ func TestTriggerEvaluator_EvaluateSignalTrigger(t *testing.T) {
 		program, err := celcondition.PrepareSignalCondition("value > previousValue", signalData.Def.ValueType)
 		require.NoError(t, err)
 
+		// CEL runs first now: the prev-signal read (miss -> previousValue 0,
+		// so 60 > 0 matches) precedes the permission check and the cooldown
+		// read that ultimately fails.
+		mockState.EXPECT().
+			LastMetric(ctx, signalData.VehicleDID, trigger.MetricName).
+			Return(triggerstate.MetricRecord{}, false, nil)
 		mockTokenClient.EXPECT().
 			HasVehiclePermissions(ctx, signalData.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signalData.Def.Permissions).
 			Return(true, nil)
@@ -152,7 +158,7 @@ func TestTriggerEvaluator_EvaluateSignalTrigger(t *testing.T) {
 			LastFire(ctx, trigger.ID, signalData.VehicleDID).
 			Return(triggerstate.Record{LastFiredAt: time.Now().Add(-30 * time.Minute)}, true, nil)
 
-		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, signalData)
+		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, true, signalData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.False(t, result.ShouldFire)
@@ -172,18 +178,15 @@ func TestTriggerEvaluator_EvaluateSignalTrigger(t *testing.T) {
 		program, err := celcondition.PrepareSignalCondition("value > previousValue", signalData.Def.ValueType)
 		require.NoError(t, err)
 
-		mockTokenClient.EXPECT().
-			HasVehiclePermissions(ctx, signalData.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signalData.Def.Permissions).
-			Return(true, nil)
-		mockState.EXPECT().
-			LastFire(ctx, trigger.ID, signalData.VehicleDID).
-			Return(triggerstate.Record{LastFiredAt: time.Now().Add(-time.Hour)}, true, nil)
+		// CEL runs first and fails (60 > previousValue 60 is false), so the
+		// permission and cooldown reads are never reached. Only the
+		// prev-signal read happens.
 		prev := snapShotFromSignal(t, vss.Signal{Data: vss.SignalData{ValueNumber: 60}})
 		mockState.EXPECT().
 			LastMetric(ctx, signalData.VehicleDID, trigger.MetricName).
 			Return(triggerstate.MetricRecord{LastSnapshot: prev}, true, nil)
 
-		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, signalData)
+		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, true, signalData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.False(t, result.ShouldFire)
@@ -213,7 +216,7 @@ func TestTriggerEvaluator_EvaluateSignalTrigger(t *testing.T) {
 			LastMetric(ctx, signalData.VehicleDID, trigger.MetricName).
 			Return(triggerstate.MetricRecord{}, false, nil)
 
-		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, signalData)
+		result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, true, signalData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		// value=60 > previousValue=0 (zero-valued) -> fires
@@ -281,10 +284,8 @@ func TestTransitionConditions(t *testing.T) {
 			require.NoError(t, err)
 
 			ctx := context.Background()
-			mockTokenClient.EXPECT().HasVehiclePermissions(ctx, vehicleDID, gomock.Any(), perm).Return(true, nil)
-			// Past cooldown
-			mockState.EXPECT().LastFire(ctx, trigger.ID, vehicleDID).
-				Return(triggerstate.Record{LastFiredAt: time.Now().Add(-2 * time.Hour)}, true, nil)
+			// The prev-signal read is the CEL input for these transition
+			// conditions, so it always happens first.
 			if c.previous != nil {
 				prev := snapShotFromSignal(t, vss.Signal{Data: vss.SignalData{ValueNumber: *c.previous}})
 				mockState.EXPECT().LastMetric(ctx, vehicleDID, "vss.isIgnitionOn").
@@ -293,8 +294,16 @@ func TestTransitionConditions(t *testing.T) {
 				mockState.EXPECT().LastMetric(ctx, vehicleDID, "vss.isIgnitionOn").
 					Return(triggerstate.MetricRecord{}, false, nil)
 			}
+			// Permission and cooldown reads are only reached once the CEL
+			// condition matches; here that's exactly the shouldFire cases.
+			if c.shouldFire {
+				mockTokenClient.EXPECT().HasVehiclePermissions(ctx, vehicleDID, gomock.Any(), perm).Return(true, nil)
+				// Past cooldown
+				mockState.EXPECT().LastFire(ctx, trigger.ID, vehicleDID).
+					Return(triggerstate.Record{LastFiredAt: time.Now().Add(-2 * time.Hour)}, true, nil)
+			}
 
-			result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, signalData)
+			result, err := evaluator.EvaluateSignalTrigger(ctx, trigger, program, true, signalData)
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			assert.Equal(t, c.shouldFire, result.ShouldFire, c.name)
@@ -334,7 +343,7 @@ func TestTriggerEvaluator_EvaluateEventTrigger(t *testing.T) {
 				LastSnapshot: prev,
 			}, true, nil)
 
-		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, eventData)
+		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, true, eventData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.True(t, result.ShouldFire)
@@ -360,7 +369,7 @@ func TestTriggerEvaluator_EvaluateEventTrigger(t *testing.T) {
 			HasVehiclePermissions(ctx, eventData.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), expectedPermissions).
 			Return(false, nil)
 
-		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, eventData)
+		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, true, eventData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.True(t, result.PermissionDenied)
@@ -391,7 +400,7 @@ func TestTriggerEvaluator_EvaluateEventTrigger(t *testing.T) {
 			LastFire(ctx, trigger.ID, eventData.VehicleDID).
 			Return(triggerstate.Record{LastFiredAt: time.Now().Add(-30 * time.Minute)}, true, nil)
 
-		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, eventData)
+		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, true, eventData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		assert.True(t, result.CoolDownNotMet)
@@ -421,7 +430,7 @@ func TestTriggerEvaluator_EvaluateEventTrigger(t *testing.T) {
 			LastFire(ctx, trigger.ID, eventData.VehicleDID).
 			Return(triggerstate.Record{}, false, nil)
 
-		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, eventData)
+		result, err := evaluator.EvaluateEventTrigger(ctx, trigger, program, true, eventData)
 		require.NoError(t, err)
 		require.NotNil(t, result)
 		// durationNs=10 > previousDurationNs=0 -> fires
