@@ -1,0 +1,12 @@
+output = "internal/db/models"
+no-tests = true
+
+[psql]
+dbname = "vehicle_triggers_api"
+blacklist = ["migrations"]
+host   = "localhost"
+port   = 5432
+user   = "dimo"
+pass   = "dimo"
+schema = "vehicle_triggers_api"
+sslmode= "disable"
