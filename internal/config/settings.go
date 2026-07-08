@@ -22,6 +22,13 @@ type Settings struct {
 	TokenExchangeGRPCAddr             string         `env:"TOKEN_EXCHANGE_GRPC_ADDR"`
 	TokenExchangeCacheExpiration      time.Duration  `env:"TOKEN_EXCHANGE_CACHE_EXPIRATION"`
 	TokenExchangeCacheCleanupInterval time.Duration  `env:"TOKEN_EXCHANGE_CACHE_CLEANUP_INTERVAL"`
+	// TokenExchangeNegativeCacheTTL is how long a transport/unavailable error
+	// from token-exchange is remembered so a token-exchange outage doesn't
+	// turn into a per-eval gRPC stampede (amplified by JetStream redelivery).
+	// Deliberately short - a definitive deny is cached separately at the full
+	// expiration; this only dampens retries against a *broken* dependency.
+	// Zero disables negative caching. Never caches context cancellation.
+	TokenExchangeNegativeCacheTTL time.Duration `env:"TOKEN_EXCHANGE_NEGATIVE_CACHE_TTL" envDefault:"3s"`
 	VehicleNFTAddress                 common.Address `env:"VEHICLE_NFT_ADDRESS"`
 	DIMORegistryChainID               uint64         `env:"DIMO_REGISTRY_CHAIN_ID"`
 	MaxWebhookFailureCount            uint           `env:"MAX_WEBHOOK_FAILURE_COUNT"`
@@ -76,6 +83,22 @@ type DispatcherSettings struct {
 	RetryInitialDelay time.Duration `env:"RETRY_INITIAL_DELAY" envDefault:"100ms"`
 	PerHostRPS        float64       `env:"PER_HOST_RPS" envDefault:"0"`
 	PerHostBurst      int           `env:"PER_HOST_BURST" envDefault:"0"`
+	// JobTimeout is the per-job wall-clock cap covering all retry attempts. It MUST be
+	// >= the webhook HTTP client timeout (defaultWebhookTimeout, 30s) or a valid but slow
+	// receiver that responds within its own timeout is cancelled mid-request and counted
+	// as a delivery failure (finding #4b). Fast-failing genuinely-dead hosts is handled by
+	// the per-host circuit breaker, not by shrinking this budget.
+	// Kept below the sender's ~30s http client timeout so a wedged receiver
+	// is cut loose sooner and stops parking a worker (finding #3e).
+	JobTimeout time.Duration `env:"JOB_TIMEOUT" envDefault:"35s"`
+	// HostBreakerThreshold is the consecutive per-host delivery failures that
+	// trip the per-host circuit breaker (finding #3e). 0 uses the dispatcher
+	// default; negative disables the host breaker.
+	HostBreakerThreshold int `env:"HOST_BREAKER_THRESHOLD" envDefault:"5"`
+	// BreakerCooldown is how long a tripped host or trigger breaker stays open
+	// before a half-open trial (findings #3d/#3e). 0 uses the dispatcher
+	// default.
+	BreakerCooldown time.Duration `env:"BREAKER_COOLDOWN" envDefault:"30s"`
 }
 
 // AuditSettings tunes the fire-and-forget audit queue fronting JetStream

@@ -26,8 +26,8 @@ type TriggerRepo interface {
 }
 
 type TriggerEvaluator interface {
-	EvaluateSignalTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, signal *triggerevaluator.SignalEvaluationData) (*triggerevaluator.TriggerEvaluationResult, error)
-	EvaluateEventTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, ev *triggerevaluator.EventEvaluationData) (*triggerevaluator.TriggerEvaluationResult, error)
+	EvaluateSignalTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, referencesPrevious bool, signal *triggerevaluator.SignalEvaluationData) (*triggerevaluator.TriggerEvaluationResult, error)
+	EvaluateEventTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, referencesPrevious bool, ev *triggerevaluator.EventEvaluationData) (*triggerevaluator.TriggerEvaluationResult, error)
 }
 
 type WebhookCache interface {
@@ -43,6 +43,16 @@ type WebhookDispatcher interface {
 	Enqueue(ctx context.Context, j webhookdispatcher.Job) error
 }
 
+// TriggerGate is the live, in-memory failure gate keyed by trigger ID (finding
+// #3d). The dispatcher writes delivery failures to Postgres, which the cached
+// webhook struct only reflects after the ~5-min refresh; this gate is updated
+// by the dispatcher in real time so ShouldAttemptWebhook stops enqueueing a
+// dead target within seconds. nil disables the live gate (falls back to the
+// cached failure count alone).
+type TriggerGate interface {
+	Tripped(triggerID string) bool
+}
+
 // MetricListener parses inbound CloudEvent payloads, runs each matching
 // trigger's CEL condition against the per-vehicle state snapshot, and hands
 // firing triggers off to the dispatcher.
@@ -56,16 +66,19 @@ type MetricListener struct {
 	repo             TriggerRepo
 	triggerEvaluator TriggerEvaluator
 	dispatcher       WebhookDispatcher
+	triggerGate      TriggerGate
 	maxFailureCount  int
 }
 
 // NewMetricsListener constructs a listener wired to the supplied dispatcher.
 // The dispatcher may be nil in unit tests that don't exercise the fire path;
-// fanoutAndFire short-circuits when no webhook subscribers match.
+// fanoutAndFire short-circuits when no webhook subscribers match. gate may be
+// nil to fall back to the cached failure count alone.
 func NewMetricsListener(wc WebhookCache,
 	repo TriggerRepo,
 	triggerEvaluator TriggerEvaluator,
 	dispatcher WebhookDispatcher,
+	gate TriggerGate,
 	settings *config.Settings,
 ) *MetricListener {
 	failureCount := int(settings.MaxWebhookFailureCount)
@@ -77,6 +90,7 @@ func NewMetricsListener(wc WebhookCache,
 		repo:             repo,
 		triggerEvaluator: triggerEvaluator,
 		dispatcher:       dispatcher,
+		triggerGate:      gate,
 		maxFailureCount:  failureCount,
 	}
 }
@@ -153,12 +167,22 @@ func webhookID(triggerID, sourceID string) string {
 }
 
 // ShouldAttemptWebhook is the circuit-breaker check: skip enqueue when the
-// trigger is disabled, deleted, or at the failure threshold.
+// trigger is disabled, deleted, at the (cached) failure threshold, or tripped
+// in the live gate.
+//
+// The cached trigger.FailureCount lags: the dispatcher writes failures to
+// Postgres and this struct only refreshes every ~5 min, so on its own a dead
+// target keeps getting enqueued for minutes. The live gate (finding #3d),
+// updated by the dispatcher on every delivery outcome, closes that window to
+// the breaker cooldown.
 func (m *MetricListener) ShouldAttemptWebhook(trigger *models.Trigger) bool {
 	if trigger.Status != triggersrepo.StatusEnabled {
 		return false
 	}
 	if trigger.FailureCount >= m.maxFailureCount {
+		return false
+	}
+	if m.triggerGate != nil && m.triggerGate.Tripped(trigger.ID) {
 		return false
 	}
 	return true

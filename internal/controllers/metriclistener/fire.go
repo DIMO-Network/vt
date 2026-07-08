@@ -28,8 +28,10 @@ const fanoutLimit = 100
 type payloadBuilder[E any] func(trigger *models.Trigger, eval *E) (*cloudevent.CloudEvent[webhook.WebhookPayload], error)
 
 // triggerEvalFn is the per-type evaluator wired to TriggerEvaluator. Signal
-// and event paths differ in input type but produce the same Result.
-type triggerEvalFn[E any] func(ctx context.Context, trigger *models.Trigger, program cel.Program, eval *E) (*triggerevaluator.TriggerEvaluationResult, error)
+// and event paths differ in input type but produce the same Result. The
+// referencesPrevious flag comes from the compiled webhook and lets the
+// evaluator skip the previous-snapshot KV read for non-transition conditions.
+type triggerEvalFn[E any] func(ctx context.Context, trigger *models.Trigger, program cel.Program, referencesPrevious bool, eval *E) (*triggerevaluator.TriggerEvaluationResult, error)
 
 // fanoutAndFire runs eval + post-check + fire across every webhook for the
 // inbound message. Shared by the signal and event paths because the eval ->
@@ -76,7 +78,7 @@ func evalAndFire[E any](
 	evaluate triggerEvalFn[E],
 	build payloadBuilder[E],
 ) error {
-	result, err := evaluate(ctx, wh.Trigger, wh.Program, eval)
+	result, err := evaluate(ctx, wh.Trigger, wh.Program, wh.ReferencesPrevious, eval)
 	if err != nil {
 		return fmt.Errorf("failed to evaluate trigger: %w", err)
 	}

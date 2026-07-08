@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sync"
 	"time"
 
@@ -44,6 +45,28 @@ import (
 // and redelivered. We wrap nats.ErrBackpressure so the PullLoop treats it
 // as load-shed (long nak delay, no DLQ chain) rather than poison.
 var ErrQueueFull = fmt.Errorf("webhook dispatcher queue full: %w", vtnats.ErrBackpressure)
+
+// errHostCircuitOpen is the failure recorded when the per-host circuit breaker
+// short-circuits a send (finding #3e). It carries WebhookFailureCode so
+// onFailure treats a fail-fast skip like a real delivery failure - advancing
+// the trigger gate and the persistent failure count so a dead target is
+// eventually disabled rather than fast-failing forever.
+var errHostCircuitOpen = richerrors.Error{
+	Code:        webhooksender.WebhookFailureCode,
+	Err:         errors.New("host circuit breaker open"),
+	ExternalMsg: "receiver host circuit breaker open",
+}
+
+// targetHost reduces a trigger target URI to its host[:port] so the per-host
+// circuit breaker groups every trigger pointed at the same receiver. Falls
+// back to the raw URI when it can't be parsed so keying stays stable.
+func targetHost(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return rawURL
+	}
+	return u.Host
+}
 
 // Sender delivers a single webhook to its target URL.
 type Sender interface {
@@ -87,6 +110,15 @@ type Job struct {
 // one UPDATE per trigger per second instead of one per delivery.
 const DefaultFailureFlushInterval = time.Second
 
+// Circuit-breaker defaults. The host breaker opens after a handful of
+// consecutive failures to a receiver; the cooldown governs how long both the
+// host breaker and the trigger-gate breaker stay open before a half-open
+// trial.
+const (
+	defaultHostBreakerThreshold = 5
+	defaultBreakerCooldown      = 30 * time.Second
+)
+
 // Config tunes pool size and queue depth.
 type Config struct {
 	// Workers is the number of goroutines pulling from the queue. 0 means
@@ -119,6 +151,16 @@ type Config struct {
 	// PerHostRPS so a short spike doesn't queue.
 	PerHostBurst int
 
+	// HostBreakerThreshold is the number of consecutive per-host delivery
+	// failures that trips the per-host circuit breaker (finding #3e). Once
+	// open, jobs for that host fail fast instead of parking a worker on
+	// JobTimeout. 0 uses defaultHostBreakerThreshold; a negative value
+	// disables the host breaker.
+	HostBreakerThreshold int
+	// BreakerCooldown is how long a tripped host (and trigger) breaker stays
+	// open before a half-open trial. 0 uses defaultBreakerCooldown.
+	BreakerCooldown time.Duration
+
 	// FailureFlushInterval is the failure-count coalescer drain cadence.
 	// 0 = DefaultFailureFlushInterval. Set to a negative value to disable
 	// coalescing entirely (writes go straight to the repo, legacy
@@ -143,6 +185,13 @@ type Dispatcher struct {
 	limiter   rateLimiter
 	coalescer *failureCoalescer
 	log       zerolog.Logger
+
+	// hostBreaker fails a send fast when a receiver host is unhealthy
+	// (finding #3e). Owned by the dispatcher. triggerBreaker is the live
+	// per-trigger failure gate (finding #3d) shared with the listener's
+	// ShouldAttemptWebhook; nil disables it.
+	hostBreaker    *Breaker
+	triggerBreaker *Breaker
 
 	queue chan Job
 	wg    sync.WaitGroup
@@ -175,6 +224,16 @@ func asHostLimiter(l rateLimiter) *hostLimiter {
 	return nil
 }
 
+// WithTriggerBreaker wires the shared live per-trigger failure gate (finding
+// #3d). The dispatcher records delivery outcomes into it and the listener's
+// ShouldAttemptWebhook reads it, so a dead target stops being enqueued within
+// the breaker cooldown rather than after the ~5-min cache refresh. Apply
+// BEFORE Run; returns the dispatcher for chaining.
+func (d *Dispatcher) WithTriggerBreaker(b *Breaker) *Dispatcher {
+	d.triggerBreaker = b
+	return d
+}
+
 // New builds a dispatcher. Call Run before Enqueue or jobs will block on a
 // nil-ready queue.
 func New(cfg Config, sender Sender, state StateRecorder, audit AuditPublisher, repo FailureRepo, log zerolog.Logger) *Dispatcher {
@@ -182,7 +241,12 @@ func New(cfg Config, sender Sender, state StateRecorder, audit AuditPublisher, r
 		cfg.QueueSize = 1
 	}
 	if cfg.JobTimeout <= 0 {
-		cfg.JobTimeout = 30 * time.Second
+		// A sane per-job wall-clock cap. The sender's own http client tops out
+		// at ~30s (20s response-header), so 15s fails a wedged receiver
+		// noticeably sooner while staying generous for any real webhook - and
+		// the per-host breaker means a persistently dead target stops
+		// consuming even that budget after it trips.
+		cfg.JobTimeout = 15 * time.Second
 	}
 	if cfg.AuditTimeout <= 0 {
 		cfg.AuditTimeout = 5 * time.Second
@@ -204,16 +268,31 @@ func New(cfg Config, sender Sender, state StateRecorder, audit AuditPublisher, r
 	if hl != nil {
 		lim = hl
 	}
+	cooldown := cfg.BreakerCooldown
+	if cooldown <= 0 {
+		cooldown = defaultBreakerCooldown
+	}
+	// A negative threshold disables the host breaker; 0 takes the default.
+	var hostBreaker *Breaker
+	switch {
+	case cfg.HostBreakerThreshold < 0:
+		hostBreaker = nil
+	case cfg.HostBreakerThreshold == 0:
+		hostBreaker = NewBreaker(defaultHostBreakerThreshold, cooldown, DefaultBreakerMaxKeys)
+	default:
+		hostBreaker = NewBreaker(cfg.HostBreakerThreshold, cooldown, DefaultBreakerMaxKeys)
+	}
 	d := &Dispatcher{
-		cfg:     cfg,
-		sender:  sender,
-		state:   state,
-		audit:   audit,
-		repo:    repo,
-		limiter: lim,
-		log:     log,
-		queue:   make(chan Job, cfg.QueueSize),
-		stop:    make(chan struct{}),
+		cfg:         cfg,
+		sender:      sender,
+		state:       state,
+		audit:       audit,
+		repo:        repo,
+		limiter:     lim,
+		hostBreaker: hostBreaker,
+		log:         log,
+		queue:       make(chan Job, cfg.QueueSize),
+		stop:        make(chan struct{}),
 	}
 	flush := cfg.FailureFlushInterval
 	if flush == 0 {
@@ -331,6 +410,7 @@ func (d *Dispatcher) process(parent context.Context, j Job) {
 	ctx, cancel := context.WithTimeout(detach(parent), d.cfg.JobTimeout)
 	defer cancel()
 
+	host := targetHost(j.Trigger.TargetURI)
 	delay := d.cfg.RetryInitialDelay
 	var lastErr error
 retryLoop:
@@ -345,6 +425,16 @@ retryLoop:
 			}
 			delay *= 5
 		}
+		// Per-host circuit breaker: if this receiver's host is unhealthy,
+		// fail fast instead of parking this worker on a doomed send (finding
+		// #3e). Recorded as a webhook failure so the trigger gate + failure
+		// count still advance and stop enqueueing the dead target. Don't
+		// retry into an open circuit.
+		if d.hostBreaker != nil && !d.hostBreaker.Allow(host) {
+			lastErr = errHostCircuitOpen
+			circuitOpen.Inc()
+			break retryLoop
+		}
 		// Per-host rate limit: blocks until the receiver's token bucket
 		// allows another send. Critically, this happens INSIDE the worker
 		// goroutine so other workers serving other receivers don't wait.
@@ -356,12 +446,23 @@ retryLoop:
 		}
 		err := d.sender.SendWebhook(ctx, j.Trigger, j.Payload)
 		if err == nil {
+			if d.hostBreaker != nil {
+				d.hostBreaker.RecordSuccess(host)
+			}
 			d.onSuccess(ctx, j)
 			deliveryTotal.WithLabelValues("ok").Inc()
 			deliveryLatency.WithLabelValues("ok").Observe(time.Since(start).Seconds())
 			return
 		}
 		lastErr = err
+		// Only a TRANSPORT failure (host unreachable) counts against the host
+		// circuit breaker. An HTTP-status failure (4xx/5xx) means the host
+		// responded, so it must NOT trip the shared per-host breaker and fast-fail
+		// a healthy sibling trigger pointing at the same host (finding #4a). The
+		// per-trigger gate + FailureCount still advance for every failure in onFailure.
+		if d.hostBreaker != nil && errors.Is(err, webhooksender.ErrUnreachable) {
+			d.hostBreaker.RecordFailure(host)
+		}
 		// Permanent errors (4xx other than 408/425/429) won't recover on
 		// retry. Skip remaining attempts so we don't burn per-host rate-
 		// limit tokens on a broken receiver and don't tarpit other jobs
@@ -376,6 +477,9 @@ retryLoop:
 }
 
 func (d *Dispatcher) onSuccess(ctx context.Context, j Job) {
+	// Close the live trigger gate: a good delivery clears the fast-path
+	// failure state so the trigger is eligible to be enqueued again at once.
+	d.triggerBreaker.RecordSuccess(j.Trigger.ID)
 	if j.Trigger.FailureCount > 0 && d.repo != nil {
 		if err := d.repo.ResetTriggerFailureCount(ctx, j.Trigger); err != nil {
 			d.log.Error().Err(err).Str("triggerId", j.Trigger.ID).Msg("failed to reset failure count")
@@ -391,10 +495,19 @@ func (d *Dispatcher) onSuccess(ctx context.Context, j Job) {
 
 func (d *Dispatcher) onFailure(ctx context.Context, j Job, err error) {
 	d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("webhook delivery failed")
+	richError, isWebhookFailure := richerrors.AsRichError(err)
+	isWebhookFailure = isWebhookFailure && richError.Code == webhooksender.WebhookFailureCode
+	if isWebhookFailure {
+		// Advance the live trigger gate (finding #3d) so ShouldAttemptWebhook
+		// stops enqueueing a dead target within the breaker cooldown, not the
+		// ~5-min cache refresh. Done before the repo nil-check so the gate
+		// works even in sync-mode / tests without a FailureRepo.
+		d.triggerBreaker.RecordFailure(j.Trigger.ID)
+	}
 	if d.repo == nil {
 		return
 	}
-	if richError, ok := richerrors.AsRichError(err); ok && richError.Code == webhooksender.WebhookFailureCode {
+	if isWebhookFailure {
 		// Route through the coalescer when wired so a receiver outage
 		// doesn't fan one UPDATE per worker per delivery at Postgres.
 		// Without it (tests, sync mode), call the repo directly.

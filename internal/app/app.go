@@ -64,7 +64,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token exchange API: %w", err)
 	}
-	tokenExchangeCache := tokenexchange.NewCache(settings.TokenExchangeCacheExpiration, settings.TokenExchangeCacheCleanupInterval, tokenExchangeAPI)
+	tokenExchangeCache := tokenexchange.NewCache(settings.TokenExchangeCacheExpiration, settings.TokenExchangeCacheCleanupInterval, settings.TokenExchangeNegativeCacheTTL, tokenExchangeAPI)
 
 	repo := triggersrepo.NewRepository(store.DBS().Writer.DB)
 	if hexKey := strings.TrimSpace(settings.SigningSecretKeyHex); hexKey != "" {
@@ -129,15 +129,23 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 				Workers: settings.Audit.Workers,
 				Buffer:  settings.Audit.QueueSize,
 			}, natsClient, logger)
+			// Shared live per-trigger failure gate (finding #3d): the
+			// dispatcher records delivery outcomes into it, the listener's
+			// ShouldAttemptWebhook reads it, so a dead target stops being
+			// enqueued within the breaker cooldown, not the ~5-min refresh.
+			triggerBreaker := webhookdispatcher.NewBreaker(maxFailureCount, settings.Dispatcher.BreakerCooldown, webhookdispatcher.DefaultBreakerMaxKeys)
 			dispatcher = webhookdispatcher.New(webhookdispatcher.Config{
-				Workers:           settings.Dispatcher.Workers,
-				QueueSize:         settings.Dispatcher.QueueSize,
-				MaxFailureCount:   maxFailureCount,
-				RetryAttempts:     settings.Dispatcher.RetryAttempts,
-				RetryInitialDelay: settings.Dispatcher.RetryInitialDelay,
-				PerHostRPS:        settings.Dispatcher.PerHostRPS,
-				PerHostBurst:      settings.Dispatcher.PerHostBurst,
-			}, webhookSender, stateStore, auditQ, repo, logger)
+				Workers:              settings.Dispatcher.Workers,
+				QueueSize:            settings.Dispatcher.QueueSize,
+				MaxFailureCount:      maxFailureCount,
+				JobTimeout:           settings.Dispatcher.JobTimeout,
+				RetryAttempts:        settings.Dispatcher.RetryAttempts,
+				RetryInitialDelay:    settings.Dispatcher.RetryInitialDelay,
+				PerHostRPS:           settings.Dispatcher.PerHostRPS,
+				PerHostBurst:         settings.Dispatcher.PerHostBurst,
+				HostBreakerThreshold: settings.Dispatcher.HostBreakerThreshold,
+				BreakerCooldown:      settings.Dispatcher.BreakerCooldown,
+			}, webhookSender, stateStore, auditQ, repo, logger).WithTriggerBreaker(triggerBreaker)
 			// Promote the dispatcher's per-pod limiter to a cluster-shared
 			// one when RATE_LIMIT_BUCKET is configured and reachable. KV
 			// hiccups degrade gracefully to the per-pod limiter inside
@@ -149,7 +157,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 					dispatcher = dispatcher.WithClusterLimiter(rlKV)
 				}
 			}
-			natsListener = buildListener(settings, tokenExchangeCache, repo, webhookCache, stateStore, dispatcher)
+			natsListener = buildListener(settings, tokenExchangeCache, repo, webhookCache, stateStore, dispatcher, triggerBreaker)
 			// At cutover a brand-new durable defaults to DeliverNew so the
 			// service doesn't replay retained telemetry and fire stale
 			// webhooks; "all" is opt-in for backfill/replay. Ignored once the
@@ -351,10 +359,10 @@ func startWebhookCache(ctx context.Context, settings *config.Settings, tokenExch
 // state store for cooldown / previousValue lookups and hands fires off to
 // the supplied dispatcher. State and dispatcher are required for the
 // production path; only the unit test harness passes nil.
-func buildListener(settings *config.Settings, tokenExchangeCache *tokenexchange.Cache, repo *triggersrepo.Repository, webhookCache *webhookcache.WebhookCache, state triggerevaluator.StateStore, dispatcher metriclistener.WebhookDispatcher) *metriclistener.MetricListener {
+func buildListener(settings *config.Settings, tokenExchangeCache *tokenexchange.Cache, repo *triggersrepo.Repository, webhookCache *webhookcache.WebhookCache, state triggerevaluator.StateStore, dispatcher metriclistener.WebhookDispatcher, gate metriclistener.TriggerGate) *metriclistener.MetricListener {
 	evaluator := triggerevaluator.NewTriggerEvaluator(tokenExchangeCache)
 	if state != nil {
 		evaluator = evaluator.WithStateStore(state)
 	}
-	return metriclistener.NewMetricsListener(webhookCache, repo, evaluator, dispatcher, settings)
+	return metriclistener.NewMetricsListener(webhookCache, repo, evaluator, dispatcher, gate, settings)
 }

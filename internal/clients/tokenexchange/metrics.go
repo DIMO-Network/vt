@@ -13,7 +13,7 @@ var cacheTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 	Namespace: "vt",
 	Subsystem: "tokenexchange",
 	Name:      "cache_total",
-	Help:      "Token-exchange permission cache outcomes. hit = served from local cache, miss = backed gRPC succeeded and cached, error = gRPC failed.",
+	Help:      "Token-exchange permission cache outcomes. hit = served from local cache, miss = backed gRPC succeeded and cached, error = gRPC failed (not negative-cached), negative_set = gRPC failed and was negative-cached, negative_hit = replayed a negative-cached failure without a gRPC.",
 }, []string{"outcome"})
 
 func metricsCache(outcome string) {

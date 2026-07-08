@@ -45,4 +45,11 @@ var (
 		Name:      "retry_total",
 		Help:      "Number of in-worker retry attempts (does not count the first attempt). High rates indicate flaky receivers.",
 	})
+
+	circuitOpen = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "vt",
+		Subsystem: "dispatcher",
+		Name:      "circuit_open_total",
+		Help:      "Number of sends skipped fast because the per-host circuit breaker was open. A dead receiver stops parking workers once it trips.",
+	})
 )

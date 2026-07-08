@@ -26,29 +26,33 @@ func (m *MetricListener) HandleEventPayload(ctx context.Context, payload []byte)
 
 	var errs error
 	for _, event := range events {
-		eventData, err := json.Marshal(event)
-		if err != nil {
-			errs = errors.Join(errs, fmt.Errorf("failed to marshal event: %w", err))
-			continue
-		}
-		if err := m.processSingleEvent(ctx, event, eventData); err != nil {
+		if err := m.processSingleEvent(ctx, event); err != nil {
 			errs = errors.Join(errs, err)
 		}
 	}
 	return errs
 }
 
-func (m *MetricListener) processSingleEvent(ctx context.Context, event vss.Event, rawPayload json.RawMessage) error {
+func (m *MetricListener) processSingleEvent(ctx context.Context, event vss.Event) error {
 	vehicleDID, err := cloudevent.DecodeERC721DID(event.Subject)
 	if err != nil {
 		return fmt.Errorf("failed to decode ERC721DID: %w", err)
+	}
+	// Subscriber check before the marshal so events nobody subscribes to
+	// aren't serialized.
+	webhooks := m.webhookCache.GetWebhooks(vehicleDID.String(), triggersrepo.ServiceEvent, event.Data.Name)
+	if len(webhooks) == 0 {
+		return nil
+	}
+	rawPayload, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("failed to marshal event: %w", err)
 	}
 	eval := &triggerevaluator.EventEvaluationData{
 		Event:      event,
 		VehicleDID: vehicleDID,
 		RawData:    rawPayload,
 	}
-	webhooks := m.webhookCache.GetWebhooks(vehicleDID.String(), triggersrepo.ServiceEvent, event.Data.Name)
 	return fanoutAndFire(ctx, m, webhooks, vehicleDID, rawPayload, eval,
 		m.triggerEvaluator.EvaluateEventTrigger, m.createEventPayload)
 }

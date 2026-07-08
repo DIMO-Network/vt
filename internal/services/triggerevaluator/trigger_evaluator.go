@@ -78,43 +78,29 @@ func (t *TriggerEvaluator) WithStateStore(s StateStore) *TriggerEvaluator {
 }
 
 // EvaluateSignalTrigger evaluates a signal trigger and returns whether it should fire.
-func (t *TriggerEvaluator) EvaluateSignalTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, signal *SignalEvaluationData) (*TriggerEvaluationResult, error) {
-	hasPerm, err := t.tokenClient.HasVehiclePermissions(ctx, signal.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signal.Def.Permissions)
-	if err != nil {
-		return nil, richerrors.Error{
-			Code:        http.StatusInternalServerError,
-			Err:         err,
-			ExternalMsg: "failed to check permissions for signal trigger",
-		}
-	}
-	if !hasPerm {
-		return &TriggerEvaluationResult{
-			ShouldFire:       false,
-			PermissionDenied: true,
-		}, nil
-	}
-
-	lastFired := t.lookupLastFireTime(ctx, trigger.ID, signal.VehicleDID)
-	cooldownPassed, err := t.checkCooldown(trigger, lastFired)
-	if err != nil {
-		return nil, richerrors.Error{
-			Code:        http.StatusInternalServerError,
-			Err:         err,
-			ExternalMsg: "failed to check cooldown",
-		}
-	}
-	if !cooldownPassed {
-		return &TriggerEvaluationResult{
-			ShouldFire:     false,
-			CoolDownNotMet: true,
-		}, nil
-	}
-
+//
+// Order matters under load. The CEL condition is pure CPU and short-circuits
+// the overwhelmingly common case - a threshold that is almost never true -
+// before we spend any NATS-KV round trip or the token-exchange call. So we run
+// CEL first and only pay for the permission check and the cooldown KV read once
+// the condition actually matches. The fire decision is unchanged: it still
+// requires condition AND permission AND cooldown; only the short-circuit order
+// and the skip of an unreferenced previous-signal read differ.
+//
+// referencesPrevious is the compile-time flag from the webhook cache: when the
+// program never reads a previous* variable, the signal_history KV read is not
+// an input to the decision, so we skip it and evaluate against a zero previous
+// signal (identical to a first-time-fire / KV-miss).
+func (t *TriggerEvaluator) EvaluateSignalTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, referencesPrevious bool, signal *SignalEvaluationData) (*TriggerEvaluationResult, error) {
 	// Previous signal for CEL transition conditions: the snapshot from the
-	// most recent fire of any trigger on this (vehicle, metric). Comes from
-	// the signal_history KV bucket. Miss = zero-valued previousSignal, same
-	// as the first-time-fire case.
-	previousSignal := t.lookupPreviousSignal(ctx, signal.VehicleDID, trigger.MetricName)
+	// most recent fire of any trigger on this (vehicle, metric), from the
+	// signal_history KV bucket. Only read it when the compiled condition
+	// actually references a previous* variable; otherwise a zero-valued
+	// previousSignal produces the same result and costs no round trip.
+	var previousSignal vss.Signal
+	if referencesPrevious {
+		previousSignal = t.lookupPreviousSignal(ctx, signal.VehicleDID, trigger.MetricName)
+	}
 
 	conditionMet, err := celcondition.EvaluateSignalCondition(program, &signal.Signal, &previousSignal, signal.Def.ValueType)
 	if err != nil {
@@ -131,13 +117,80 @@ func (t *TriggerEvaluator) EvaluateSignalTrigger(ctx context.Context, trigger *m
 		}, nil
 	}
 
+	// Condition matched: now it's worth the permission check.
+	hasPerm, err := t.tokenClient.HasVehiclePermissions(ctx, signal.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signal.Def.Permissions)
+	if err != nil {
+		return nil, richerrors.Error{
+			Code:        http.StatusInternalServerError,
+			Err:         err,
+			ExternalMsg: "failed to check permissions for signal trigger",
+		}
+	}
+	if !hasPerm {
+		return &TriggerEvaluationResult{
+			ShouldFire:       false,
+			PermissionDenied: true,
+		}, nil
+	}
+
+	// ...and the cooldown KV read.
+	lastFired := t.lookupLastFireTime(ctx, trigger.ID, signal.VehicleDID)
+	cooldownPassed, err := t.checkCooldown(trigger, lastFired)
+	if err != nil {
+		return nil, richerrors.Error{
+			Code:        http.StatusInternalServerError,
+			Err:         err,
+			ExternalMsg: "failed to check cooldown",
+		}
+	}
+	if !cooldownPassed {
+		return &TriggerEvaluationResult{
+			ShouldFire:     false,
+			CoolDownNotMet: true,
+		}, nil
+	}
+
 	return &TriggerEvaluationResult{
 		ShouldFire: true,
 	}, nil
 }
 
 // EvaluateEventTrigger evaluates an event trigger and returns whether it should fire.
-func (t *TriggerEvaluator) EvaluateEventTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, ev *EventEvaluationData) (*TriggerEvaluationResult, error) {
+//
+// Same CEL-first ordering as EvaluateSignalTrigger. The event side is subtler
+// because one trigger_state KV read carries BOTH the cooldown timestamp and the
+// prior event snapshot. So: for a transition condition (referencesPrevious) we
+// must read it up front to feed CEL, and reuse its timestamp for cooldown; for
+// a non-transition condition we evaluate CEL against a zero previous event with
+// no KV read, and only read trigger_state for the cooldown timestamp after the
+// condition matches. Either way the fire decision is condition AND permission
+// AND cooldown, unchanged.
+func (t *TriggerEvaluator) EvaluateEventTrigger(ctx context.Context, trigger *models.Trigger, program cel.Program, referencesPrevious bool, ev *EventEvaluationData) (*TriggerEvaluationResult, error) {
+	var (
+		previousEvent vss.Event
+		lastFired     time.Time
+		haveLastFire  bool
+	)
+	if referencesPrevious {
+		lastFired, previousEvent = t.lookupPreviousEvent(ctx, trigger.ID, ev.VehicleDID)
+		haveLastFire = true
+	}
+
+	conditionMet, err := celcondition.EvaluateEventCondition(program, &ev.Event, &previousEvent)
+	if err != nil {
+		return nil, richerrors.Error{
+			Code:        http.StatusInternalServerError,
+			Err:         err,
+			ExternalMsg: "failed to evaluate CEL condition for event trigger",
+		}
+	}
+	if !conditionMet {
+		return &TriggerEvaluationResult{
+			ShouldFire:      false,
+			ConditionNotMet: true,
+		}, nil
+	}
+
 	hasPerm, err := t.tokenClient.HasVehiclePermissions(ctx, ev.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signals.DefaultPermissions)
 	if err != nil {
 		return nil, richerrors.Error{
@@ -153,10 +206,9 @@ func (t *TriggerEvaluator) EvaluateEventTrigger(ctx context.Context, trigger *mo
 		}, nil
 	}
 
-	// trigger_state stores both cooldown timestamp and the prior fire's
-	// payload, so one KV read covers both event-side needs.
-	lastFired, previousEvent := t.lookupPreviousEvent(ctx, trigger.ID, ev.VehicleDID)
-
+	if !haveLastFire {
+		lastFired, _ = t.lookupPreviousEvent(ctx, trigger.ID, ev.VehicleDID)
+	}
 	cooldownPassed, err := t.checkCooldown(trigger, lastFired)
 	if err != nil {
 		return nil, richerrors.Error{
@@ -169,21 +221,6 @@ func (t *TriggerEvaluator) EvaluateEventTrigger(ctx context.Context, trigger *mo
 		return &TriggerEvaluationResult{
 			ShouldFire:     false,
 			CoolDownNotMet: true,
-		}, nil
-	}
-
-	conditionMet, err := celcondition.EvaluateEventCondition(program, &ev.Event, &previousEvent)
-	if err != nil {
-		return nil, richerrors.Error{
-			Code:        http.StatusInternalServerError,
-			Err:         err,
-			ExternalMsg: "failed to evaluate CEL condition for event trigger",
-		}
-	}
-	if !conditionMet {
-		return &TriggerEvaluationResult{
-			ShouldFire:      false,
-			ConditionNotMet: true,
 		}, nil
 	}
 

@@ -32,12 +32,7 @@ func (m *MetricListener) HandleSignalPayload(ctx context.Context, payload []byte
 
 	var errs error
 	for _, sig := range sigs {
-		sigData, err := json.Marshal(sig)
-		if err != nil {
-			errs = errors.Join(errs, fmt.Errorf("failed to marshal signal: %w", err))
-			continue
-		}
-		if err := m.processSingleSignal(ctx, sig, vehicleDID, sigData); err != nil {
+		if err := m.processSingleSignal(ctx, sig, vehicleDID); err != nil {
 			errs = errors.Join(errs, err)
 		}
 	}
@@ -55,7 +50,19 @@ func inferSignalValueType(sig vss.Signal) string {
 	return signals.NumberType
 }
 
-func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal, vehicleDID cloudevent.ERC721DID, rawPayload json.RawMessage) error {
+func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal, vehicleDID cloudevent.ERC721DID) error {
+	// Subscriber check first. Most signals in the firehose have no matching
+	// webhook, so look that up before spending anything per-signal - the JSON
+	// marshal of the raw snapshot in particular is pure waste on a signal
+	// nobody subscribes to.
+	webhooks := m.webhookCache.GetWebhooks(vehicleDID.String(), triggersrepo.ServiceSignal, signals.VSSPrefix+sig.Data.Name)
+	if len(webhooks) == 0 {
+		return nil
+	}
+	rawPayload, err := json.Marshal(sig)
+	if err != nil {
+		return fmt.Errorf("failed to marshal signal: %w", err)
+	}
 	signalDef := signals.GetSignalDefinitionOrDefault(sig.Data.Name, inferSignalValueType(sig))
 	eval := &triggerevaluator.SignalEvaluationData{
 		Signal:     sig,
@@ -63,7 +70,6 @@ func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal
 		Def:        signalDef,
 		RawData:    rawPayload,
 	}
-	webhooks := m.webhookCache.GetWebhooks(vehicleDID.String(), triggersrepo.ServiceSignal, signals.VSSPrefix+sig.Data.Name)
 	return fanoutAndFire(ctx, m, webhooks, vehicleDID, rawPayload, eval,
 		m.triggerEvaluator.EvaluateSignalTrigger, m.createSignalPayload)
 }
