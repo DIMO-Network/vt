@@ -3,11 +3,13 @@ package metriclistener
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
+	vtnats "github.com/DIMO-Network/vt/internal/nats"
 	"github.com/DIMO-Network/vt/internal/services/triggerevaluator"
 	"github.com/DIMO-Network/vt/internal/services/webhookcache"
 	"github.com/google/cel-go/cel"
@@ -59,9 +61,26 @@ func fanoutAndFire[E any](
 	group.SetLimit(fanoutLimit)
 	for _, wh := range webhooks {
 		group.Go(func() error {
-			if err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build); err != nil {
-				zerolog.Ctx(groupCtx).Error().Str("trigger_id", wh.Trigger.ID).Err(err).Msg("failed to process webhook")
+			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build)
+			if err == nil {
+				return nil
 			}
+			// Backpressure (the dispatch queue is full) MUST propagate: it wraps
+			// nats.ErrBackpressure so the PullLoop NAKs + redelivers instead of ACKing,
+			// which would silently drop the fire (scale review #3). errgroup returns the
+			// first such error and cancels the siblings; already-enqueued siblings still
+			// deliver (the dispatcher detaches the send ctx), so this is at-LEAST-once: on
+			// redelivery the whole fanout re-runs, and a sibling that already delivered may
+			// be re-sent. vt does NOT dedup internally — a short/zero-cooldown trigger will
+			// re-fire, and dedup is the receiver's responsibility via the deterministic
+			// webhook ID (sha256(triggerID|sourceID), stable across redelivery). This is the
+			// correct trade vs the old silent drop. Every OTHER per-webhook failure (bad CEL,
+			// build error, a permission-denied unsubscribe error) stays swallowed — one bad
+			// webhook must never NAK/redeliver the whole inbound message.
+			if errors.Is(err, vtnats.ErrBackpressure) {
+				return err
+			}
+			zerolog.Ctx(groupCtx).Error().Str("trigger_id", wh.Trigger.ID).Err(err).Msg("failed to process webhook")
 			return nil
 		})
 	}
