@@ -77,7 +77,8 @@ func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal
 		PrevLoader: &triggerevaluator.PreviousSignalLoader{},
 	}
 	return fanoutAndFire(ctx, m, webhooks, vehicleDID, rawPayload, eval,
-		m.triggerEvaluator.EvaluateSignalTrigger, m.createSignalPayload)
+		m.triggerEvaluator.EvaluateSignalTrigger, m.createSignalPayload,
+		anyReferencesPrevious(webhooks))
 }
 
 func (m *MetricListener) createSignalPayload(trigger *models.Trigger, sigEval *triggerevaluator.SignalEvaluationData) (*cloudevent.CloudEvent[webhook.WebhookPayload], error) {

@@ -67,9 +67,12 @@ func targetHost(rawURL string) string {
 	return u.Host
 }
 
-// Sender delivers a single webhook to its target URL.
+// Sender delivers a single webhook to its target URL. The body is the
+// payload pre-marshaled by the dispatcher: one json.Marshal serves both the
+// HTTP body and the audit record (scale review #17b - it used to be
+// marshaled twice per fire).
 type Sender interface {
-	SendWebhook(ctx context.Context, t *models.Trigger, payload *cloudevent.CloudEvent[webhook.WebhookPayload]) error
+	SendWebhookBody(ctx context.Context, t *models.Trigger, body []byte) error
 }
 
 // StateRecorder persists the fire to distributed state after successful
@@ -100,6 +103,15 @@ type Job struct {
 	Snapshot   json.RawMessage
 	MetricName string
 	VehicleDID string
+	// HistoryReferenced is true when ANY webhook subscribed to this
+	// (vehicle, metric) has a transition condition (references previous*) -
+	// i.e. the signal_history baseline this fire would write has at least
+	// one reader. When false, onSuccess skips the R=3 signal_history KV Put
+	// that nothing would ever read (scale review #17a). Metric-scoped, not
+	// trigger-scoped: the firing trigger itself may not reference previous
+	// while a sibling on the same metric does - the listener computes the
+	// flag across the whole fanout.
+	HistoryReferenced bool
 }
 
 // FailureFlushInterval is how often the failure-count coalescer drains its
@@ -409,6 +421,19 @@ func (d *Dispatcher) process(parent context.Context, j Job) {
 	ctx, cancel := context.WithTimeout(detach(parent), d.cfg.JobTimeout)
 	defer cancel()
 
+	// Marshal ONCE per job: the same bytes serve every retry attempt's HTTP
+	// body and the audit record (scale review #17b - the payload used to be
+	// marshaled in the sender per attempt and again for audit). A marshal
+	// failure can't recover on retry, so treat it as an immediate delivery
+	// failure with the usual bookkeeping.
+	body, err := json.Marshal(j.Payload)
+	if err != nil {
+		d.onFailure(ctx, j, fmt.Errorf("failed to marshal webhook payload: %w", err))
+		deliveryTotal.WithLabelValues("error").Inc()
+		deliveryLatency.WithLabelValues("error").Observe(time.Since(start).Seconds())
+		return
+	}
+
 	host := targetHost(j.Trigger.TargetURI)
 	delay := d.cfg.RetryInitialDelay
 	var lastErr error
@@ -443,12 +468,12 @@ retryLoop:
 				break
 			}
 		}
-		err := d.sender.SendWebhook(ctx, j.Trigger, j.Payload)
+		err := d.sender.SendWebhookBody(ctx, j.Trigger, body)
 		if err == nil {
 			if d.hostBreaker != nil {
 				d.hostBreaker.RecordSuccess(host)
 			}
-			d.onSuccess(ctx, j)
+			d.onSuccess(ctx, j, body)
 			deliveryTotal.WithLabelValues("ok").Inc()
 			deliveryLatency.WithLabelValues("ok").Observe(time.Since(start).Seconds())
 			return
@@ -488,7 +513,7 @@ retryLoop:
 	deliveryLatency.WithLabelValues("error").Observe(time.Since(start).Seconds())
 }
 
-func (d *Dispatcher) onSuccess(ctx context.Context, j Job) {
+func (d *Dispatcher) onSuccess(ctx context.Context, j Job, body []byte) {
 	// Close the live trigger gate: a good delivery clears the fast-path
 	// failure state so the trigger is eligible to be enqueued again at once.
 	d.triggerBreaker.RecordSuccess(j.Trigger.ID)
@@ -498,11 +523,20 @@ func (d *Dispatcher) onSuccess(ctx context.Context, j Job) {
 		}
 	}
 	if d.state != nil {
-		if err := d.state.RecordFire(ctx, j.Trigger.ID, j.Trigger.MetricName, j.VehicleDID, time.Now().UTC(), j.Snapshot); err != nil {
+		// The signal_history baseline is only worth its R=3 KV Put when some
+		// subscriber on the metric actually reads previous values; an empty
+		// metricName is RecordFire's documented "skip the history write"
+		// contract (scale review #17a). The trigger_state (cooldown) write
+		// always happens.
+		metric := j.Trigger.MetricName
+		if !j.HistoryReferenced {
+			metric = ""
+		}
+		if err := d.state.RecordFire(ctx, j.Trigger.ID, metric, j.VehicleDID, time.Now().UTC(), j.Snapshot); err != nil {
 			d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("state recorder write failed")
 		}
 	}
-	d.publishAudit(j)
+	d.publishAudit(j, body)
 }
 
 func (d *Dispatcher) onFailure(ctx context.Context, j Job, err error) {
@@ -534,20 +568,17 @@ func (d *Dispatcher) onFailure(ctx context.Context, j Job, err error) {
 }
 
 // publishAudit hands the audit record to the configured AuditPublisher. The
+// record is the SAME marshaled bytes the HTTP delivery used (marshal once,
+// scale review #17b) - what we audited is byte-for-byte what we sent. The
 // production publisher is an auditqueue.Queue with a bounded buffer and a
 // small drainer pool, so this returns immediately with no goroutine spawn.
 // Tests and sync-mode setups can pass the raw NATS client; in that case the
 // caller's goroutine takes the PublishAsync hit directly.
-func (d *Dispatcher) publishAudit(j Job) {
+func (d *Dispatcher) publishAudit(j Job, record []byte) {
 	if d.audit == nil {
 		return
 	}
 	owner := j.Trigger.OwnerDid
-	record, err := json.Marshal(j.Payload)
-	if err != nil {
-		d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("audit: marshal failed")
-		return
-	}
 	// Bounded by the AuditTimeout so even sync-mode setups don't deadlock if
 	// the publisher wedges; queue-backed publishers reject on overflow
 	// internally, observable via vt_audit_dropped_total.

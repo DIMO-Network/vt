@@ -45,6 +45,13 @@ type triggerEvalFn[E any] func(ctx context.Context, trigger *models.Trigger, pro
 // poison the whole fanout, and even backpressure must not cancel the
 // errgroup (see below). The only non-nil return is a collected backpressure
 // error, surfaced after every webhook got its attempt.
+//
+// historyReferenced says whether the signal_history baseline this fanout's
+// fires would write has ANY reader (scale review #17a) - the caller computes
+// it because the semantics are per-path: the signal path checks every
+// subscriber on the metric (anyReferencesPrevious); the event path is always
+// false because event transition state rides trigger_state, never
+// signal_history.
 func fanoutAndFire[E any](
 	ctx context.Context,
 	m *MetricListener,
@@ -54,6 +61,7 @@ func fanoutAndFire[E any](
 	eval *E,
 	evaluate triggerEvalFn[E],
 	build payloadBuilder[E],
+	historyReferenced bool,
 ) error {
 	if len(webhooks) == 0 {
 		return nil
@@ -81,7 +89,7 @@ func fanoutAndFire[E any](
 			continue
 		}
 		group.Go(func() error {
-			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build)
+			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build, historyReferenced)
 			if err == nil {
 				return nil
 			}
@@ -113,6 +121,24 @@ func fanoutAndFire[E any](
 	return bpErr
 }
 
+// anyReferencesPrevious reports whether ANY webhook in the fanout compiled a
+// transition condition (reads a previous* variable). Metric-scoped by
+// construction: every webhook in a dispatch bucket shares the (vehicle,
+// metric), so this is exactly "does the signal_history baseline for this
+// metric have a reader." Threaded into each Job so the dispatcher skips the
+// R=3 signal_history KV Put when nothing would ever read it (scale review
+// #17a). Computed across ALL webhooks, not per trigger: a non-transition
+// trigger's fire still establishes the baseline a transition sibling
+// compares against.
+func anyReferencesPrevious(webhooks []*webhookcache.Webhook) bool {
+	for _, wh := range webhooks {
+		if wh.ReferencesPrevious {
+			return true
+		}
+	}
+	return false
+}
+
 func evalAndFire[E any](
 	ctx context.Context,
 	m *MetricListener,
@@ -122,6 +148,7 @@ func evalAndFire[E any](
 	eval *E,
 	evaluate triggerEvalFn[E],
 	build payloadBuilder[E],
+	historyReferenced bool,
 ) error {
 	result, err := evaluate(ctx, wh.Trigger, wh.Program, wh.ReferencesPrevious, eval)
 	if err != nil {
@@ -145,5 +172,5 @@ func evalAndFire[E any](
 	if err != nil {
 		return fmt.Errorf("failed to create webhook payload: %w", err)
 	}
-	return m.handleTriggeredWebhook(ctx, wh.Trigger, raw, payload)
+	return m.handleTriggeredWebhook(ctx, wh.Trigger, raw, payload, historyReferenced)
 }

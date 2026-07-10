@@ -106,8 +106,10 @@ func NewMetricsListener(wc WebhookCache,
 // handleTriggeredWebhook is the post-eval hand-off: the circuit-breaker
 // check stays here so we never enqueue work for disabled/failed triggers,
 // then we Enqueue. ErrQueueFull bubbles back to the JetStream handler which
-// nak's it with the long backpressure delay.
-func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload]) error {
+// nak's it with the long backpressure delay. historyReferenced flags whether
+// the signal_history baseline write has any reader on this metric (see
+// anyReferencesPrevious).
+func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload], historyReferenced bool) error {
 	if !m.ShouldAttemptWebhook(trigger) {
 		return nil
 	}
@@ -117,11 +119,12 @@ func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *mo
 		return nil
 	}
 	if err := m.dispatcher.Enqueue(ctx, webhookdispatcher.Job{
-		Trigger:    trigger,
-		Payload:    payload,
-		Snapshot:   metricData,
-		MetricName: trigger.MetricName,
-		VehicleDID: payload.Data.AssetDID,
+		Trigger:           trigger,
+		Payload:           payload,
+		Snapshot:          metricData,
+		MetricName:        trigger.MetricName,
+		VehicleDID:        payload.Data.AssetDID,
+		HistoryReferenced: historyReferenced,
 	}); err != nil {
 		return err
 	}

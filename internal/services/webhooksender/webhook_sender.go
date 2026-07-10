@@ -158,15 +158,22 @@ func tune(t *http.Transport) {
 	t.ForceAttemptHTTP2 = true
 }
 
-// SendWebhook sends a webhook notification to the specified trigger
-// Returns error for failures, nil for success
+// SendWebhook marshals the payload and delivers it. Convenience wrapper for
+// callers holding an unmarshaled payload (tests, ad-hoc sends); the
+// dispatcher pre-marshals once per job and calls SendWebhookBody directly so
+// the same bytes serve every retry attempt AND the audit record (scale
+// review #17b).
 func (w *WebhookSender) SendWebhook(ctx context.Context, t *models.Trigger, payload *cloudevent.CloudEvent[webhook.WebhookPayload]) error {
-	// Marshal payload
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal webhook payload: %w", err)
 	}
+	return w.SendWebhookBody(ctx, t, body)
+}
 
+// SendWebhookBody sends a pre-marshaled webhook body to the trigger's target.
+// Returns error for failures, nil for success
+func (w *WebhookSender) SendWebhookBody(ctx context.Context, t *models.Trigger, body []byte) error {
 	// Create request
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.TargetURI, bytes.NewBuffer(body))
 	if err != nil {
