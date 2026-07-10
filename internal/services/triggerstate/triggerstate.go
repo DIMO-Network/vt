@@ -32,6 +32,12 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
+// allowableTimeSkew is how far ahead of the local wall clock a stored
+// snapshot timestamp may plausibly sit (ordinary device/server clock skew)
+// before the guard treats it as garbage from a broken device RTC. Matches
+// the ingest pipeline's allowable-time-skew convention (5 minutes).
+const allowableTimeSkew = 5 * time.Minute
+
 // Store reads and writes evaluator state. The interface is small so it can be
 // swapped or mocked in tests.
 type Store interface {
@@ -153,7 +159,11 @@ func (s *KVStore) LastMetric(ctx context.Context, vehicleDID string, metricName 
 //     fire time wins, so the cooldown window never regresses.
 //   - signal_history: keep the record whose SNAPSHOT timestamp
 //     (data.timestamp of the marshaled signal) is newest. The baseline is
-//     "most recent signal value," not "most recently delivered."
+//     "most recent signal value," not "most recently delivered." A stored
+//     timestamp more than allowableTimeSkew in the future is treated as
+//     garbage (broken device RTC) and overwritten regardless - otherwise one
+//     bad record wedges the baseline until the bucket TTL (adversarial
+//     review F2).
 //
 // Race semantics per write:
 //
@@ -223,6 +233,15 @@ func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, 
 		}
 		storedTS := snapshotTimestamp(cur.LastSnapshot)
 		if storedTS.IsZero() {
+			return true
+		}
+		// Future-sanity bound (adversarial review F2): a stored timestamp
+		// further than allowableTimeSkew ahead of the wall clock can only be
+		// garbage (broken device RTC). Without this bound one bad record
+		// wedges the (vehicle, metric) baseline - every legitimate write
+		// compares "older" and is skipped until the bucket TTL (7d) expires
+		// it. Treat the stored value as garbage and let the write land.
+		if storedTS.After(time.Now().Add(allowableTimeSkew)) {
 			return true
 		}
 		return !storedTS.After(incomingTS)

@@ -159,6 +159,51 @@ func TestRecordFire_SignalHistorySkipsOlderSnapshot(t *testing.T) {
 	assert.Equal(t, snapshotAt(t3), historyRecord(t, history, did, "vss.speed").LastSnapshot)
 }
 
+// TestRecordFire_SignalHistoryFutureGarbageIsOverwritten pins the
+// adversarial-review F2 fix: a stored snapshot with a FUTURE garbage
+// timestamp (broken device RTC) must not wedge the (vehicle, metric)
+// baseline. Without the future-sanity bound, every legitimate write is
+// "older" than the garbage and skipped until the bucket TTL expires it.
+func TestRecordFire_SignalHistoryFutureGarbageIsOverwritten(t *testing.T) {
+	t.Parallel()
+	history := newFakeKV()
+	s := New(nil, history)
+	did := guardTestDID()
+	now := time.Now().UTC()
+	garbage := now.Add(2 * time.Hour) // way past allowableTimeSkew: broken RTC
+
+	// The garbage-timestamped snapshot lands first and becomes the baseline.
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(garbage)))
+	require.Equal(t, snapshotAt(garbage), historyRecord(t, history, did, "vss.speed").LastSnapshot)
+
+	// A legitimate current signal must overwrite it despite comparing older -
+	// the stored value is beyond the future-sanity bound and treated garbage.
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(now)))
+	assert.Equal(t, snapshotAt(now), historyRecord(t, history, did, "vss.speed").LastSnapshot,
+		"a stored future-garbage timestamp must not wedge the baseline; the legit write must land")
+}
+
+// TestRecordFire_SignalHistoryLegitimateSkewStillGuards: a stored timestamp
+// only slightly ahead of the wall clock (inside allowableTimeSkew - ordinary
+// device/server clock skew) is NOT garbage; the newest-snapshot-wins guard
+// must keep protecting it from older writes.
+func TestRecordFire_SignalHistoryLegitimateSkewStillGuards(t *testing.T) {
+	t.Parallel()
+	history := newFakeKV()
+	s := New(nil, history)
+	did := guardTestDID()
+	now := time.Now().UTC()
+	skewed := now.Add(time.Minute) // within allowableTimeSkew: plausible clock skew
+
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(skewed)))
+
+	// An older incoming snapshot must still be skipped.
+	older := now.Add(-time.Minute)
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(older)))
+	assert.Equal(t, snapshotAt(skewed), historyRecord(t, history, did, "vss.speed").LastSnapshot,
+		"legitimate small clock skew must keep the newest-snapshot-wins guard intact")
+}
+
 // TestRecordFire_TriggerStateKeepsMaxLastFired: the trigger_state guard key
 // is LastFiredAt - cooldown must never go backwards. A delayed write with an
 // older fire time must not shorten the effective cooldown window.
