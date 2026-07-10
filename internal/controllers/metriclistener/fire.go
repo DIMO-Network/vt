@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
@@ -40,10 +41,10 @@ type triggerEvalFn[E any] func(ctx context.Context, trigger *models.Trigger, pro
 // permission-denied -> fire flow is identical once the per-type evaluation
 // data is built.
 //
-// Returns the aggregated error from group.Wait but the inner goroutines
-// always return nil after logging - one bad webhook should never poison the
-// whole fanout. Aggregation stays so the signature carries an error future-
-// proofly when we want per-webhook errors back.
+// The inner goroutines always return nil - one bad webhook should never
+// poison the whole fanout, and even backpressure must not cancel the
+// errgroup (see below). The only non-nil return is a collected backpressure
+// error, surfaced after every webhook got its attempt.
 func fanoutAndFire[E any](
 	ctx context.Context,
 	m *MetricListener,
@@ -57,9 +58,28 @@ func fanoutAndFire[E any](
 	if len(webhooks) == 0 {
 		return nil
 	}
+	// Redelivery dedup (scale review #6): when this exact stream message
+	// comes back (a backpressure NAK redelivers the WHOLE message), skip the
+	// webhooks that already made it into the dispatch queue on an earlier
+	// attempt. Without this, every redelivery re-enqueues the siblings that
+	// succeeded — RecordFire (the cooldown write) only lands after delivery,
+	// which lags precisely when the queue is backed up, so cooldown can't
+	// gate the re-fire and the duplicates sustain the full-queue condition.
+	// The mark set is per-pod; a redelivery landing on another replica just
+	// re-enqueues (harmless — receivers dedup by the deterministic webhook
+	// ID).
+	meta, hasMeta := vtnats.MsgMetaFromContext(ctx)
+	redelivered := hasMeta && meta.NumDelivered > 1
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(fanoutLimit)
+	var (
+		mu    sync.Mutex
+		bpErr error
+	)
 	for _, wh := range webhooks {
+		if redelivered && m.enqueued.Contains(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, triggerID: wh.Trigger.ID}) {
+			continue
+		}
 		group.Go(func() error {
 			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build)
 			if err == nil {
@@ -67,24 +87,30 @@ func fanoutAndFire[E any](
 			}
 			// Backpressure (the dispatch queue is full) MUST propagate: it wraps
 			// nats.ErrBackpressure so the PullLoop NAKs + redelivers instead of ACKing,
-			// which would silently drop the fire (scale review #3). errgroup returns the
-			// first such error and cancels the siblings; already-enqueued siblings still
-			// deliver (the dispatcher detaches the send ctx), so this is at-LEAST-once: on
-			// redelivery the whole fanout re-runs, and a sibling that already delivered may
-			// be re-sent. vt does NOT dedup internally — a short/zero-cooldown trigger will
-			// re-fire, and dedup is the receiver's responsibility via the deterministic
-			// webhook ID (sha256(triggerID|sourceID), stable across redelivery). This is the
-			// correct trade vs the old silent drop. Every OTHER per-webhook failure (bad CEL,
-			// build error, a permission-denied unsubscribe error) stays swallowed — one bad
-			// webhook must never NAK/redeliver the whole inbound message.
+			// which would silently drop the fire (scale review #3). But it must NOT
+			// propagate through the errgroup mid-fanout — that cancels groupCtx and
+			// aborts un-attempted siblings, so one full-queue blip would leave the
+			// whole remainder of the fanout for the next redelivery round. Collect it,
+			// let every sibling take its shot (queue slots free up as workers drain,
+			// so later attempts can succeed), and return it after group.Wait so the
+			// message still NAKs for the webhooks that didn't make it. Every OTHER
+			// per-webhook failure (bad CEL, build error, a permission-denied
+			// unsubscribe error) stays swallowed — one bad webhook must never
+			// NAK/redeliver the whole inbound message.
 			if errors.Is(err, vtnats.ErrBackpressure) {
-				return err
+				mu.Lock()
+				if bpErr == nil {
+					bpErr = err
+				}
+				mu.Unlock()
+				return nil
 			}
 			zerolog.Ctx(groupCtx).Error().Str("trigger_id", wh.Trigger.ID).Err(err).Msg("failed to process webhook")
 			return nil
 		})
 	}
-	return group.Wait()
+	_ = group.Wait() // goroutines only return nil; errors are collected above
+	return bpErr
 }
 
 func evalAndFire[E any](

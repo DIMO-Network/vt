@@ -10,6 +10,7 @@ import (
 	"github.com/DIMO-Network/vt/internal/config"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
+	vtnats "github.com/DIMO-Network/vt/internal/nats"
 	"github.com/DIMO-Network/vt/internal/services/triggerevaluator"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/services/webhookcache"
@@ -68,6 +69,12 @@ type MetricListener struct {
 	dispatcher       WebhookDispatcher
 	triggerGate      TriggerGate
 	maxFailureCount  int
+	// enqueued marks (stream message, trigger) pairs whose webhook was
+	// successfully handed to the dispatcher, so a redelivery of the same
+	// message (after a backpressure NAK) skips them instead of re-feeding
+	// the full queue (scale review #6). nil (tests) disables the dedup —
+	// enqueueDedup methods are nil-safe.
+	enqueued *enqueueDedup
 }
 
 // NewMetricsListener constructs a listener wired to the supplied dispatcher.
@@ -92,6 +99,7 @@ func NewMetricsListener(wc WebhookCache,
 		dispatcher:       dispatcher,
 		triggerGate:      gate,
 		maxFailureCount:  failureCount,
+		enqueued:         newEnqueueDedup(defaultEnqueueDedupSize),
 	}
 }
 
@@ -108,13 +116,24 @@ func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *mo
 		// exercise only the eval path don't have to thread a mock through.
 		return nil
 	}
-	return m.dispatcher.Enqueue(ctx, webhookdispatcher.Job{
+	if err := m.dispatcher.Enqueue(ctx, webhookdispatcher.Job{
 		Trigger:    trigger,
 		Payload:    payload,
 		Snapshot:   metricData,
 		MetricName: trigger.MetricName,
 		VehicleDID: payload.Data.AssetDID,
-	})
+	}); err != nil {
+		return err
+	}
+	// Mark the successful enqueue against this stream message so a
+	// redelivery (backpressure NAK on a sibling) doesn't re-enqueue it.
+	// Marked at enqueue - not delivery - because enqueue is the point past
+	// which the dispatcher owns the job and re-running the fanout would
+	// duplicate it.
+	if meta, ok := vtnats.MsgMetaFromContext(ctx); ok {
+		m.enqueued.Add(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, triggerID: trigger.ID})
+	}
+	return nil
 }
 
 // createWebhookPayload creates a standardized webhook payload. The CloudEvent
