@@ -454,12 +454,16 @@ retryLoop:
 			return
 		}
 		lastErr = err
-		// Only a TRANSPORT failure (host unreachable) counts against the host
-		// circuit breaker. An HTTP-status failure (4xx/5xx) means the host
-		// responded, so it must NOT trip the shared per-host breaker and fast-fail
-		// a healthy sibling trigger pointing at the same host (finding #4a). The
-		// per-trigger gate + FailureCount still advance for every failure in onFailure.
-		if d.hostBreaker != nil && errors.Is(err, webhooksender.ErrUnreachable) {
+		// Only a TRANSPORT failure (host unreachable) or a 429 counts against
+		// the host circuit breaker. Any other HTTP-status failure (4xx/5xx)
+		// means the host responded, so it must NOT trip the shared per-host
+		// breaker and fast-fail a healthy sibling trigger pointing at the same
+		// host (finding #4a). 429 is the exception (scale review #15): rate
+		// limiting is a host-level "slow down" aimed at the fleet, so a
+		// receiver 429-ing everything trips the breaker and fails fast for the
+		// cooldown instead of every worker taking its own hit. The per-trigger
+		// gate + FailureCount still advance for every failure in onFailure.
+		if d.hostBreaker != nil && (errors.Is(err, webhooksender.ErrUnreachable) || errors.Is(err, webhooksender.ErrRateLimited)) {
 			d.hostBreaker.RecordFailure(host)
 		}
 		// Permanent errors (4xx other than 408/425/429) won't recover on
@@ -467,6 +471,15 @@ retryLoop:
 		// limit tokens on a broken receiver and don't tarpit other jobs
 		// waiting for this worker.
 		if errors.Is(err, webhooksender.ErrPermanent) {
+			break retryLoop
+		}
+		// Rate-limited (429): retrying in-worker at 100ms/500ms is exactly
+		// what the receiver asked us not to do, and it parks this worker
+		// ~600ms+RTT per job. Fail the attempt now — it counts as a normal
+		// delivery failure in onFailure — and let the breaker cooldown pace
+		// the host. (Scheduling a retry at the receiver's Retry-After is out
+		// of scope; the sender logs the hint.)
+		if errors.Is(err, webhooksender.ErrRateLimited) {
 			break retryLoop
 		}
 	}
