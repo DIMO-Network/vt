@@ -34,6 +34,7 @@ import (
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	vtnats "github.com/DIMO-Network/vt/internal/nats"
+	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/services/webhooksender"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
@@ -563,7 +564,18 @@ func (d *Dispatcher) onSuccess(ctx context.Context, j Job, body []byte) {
 		if !j.HistoryReferenced {
 			metric = ""
 		}
-		if err := d.state.RecordFire(ctx, j.Trigger.ID, metric, j.VehicleDID, time.Now().UTC(), j.Snapshot); err != nil {
+		// The trigger_state snapshot is only ever READ by the events path
+		// (lookupPreviousEvent); signal cooldowns read LastFiredAt and the
+		// previous VALUE lives in signal_history. Storing the signal JSON in
+		// trigger_state was a dead write — (trigger×vehicle) keys × 63d TTL ×
+		// R=3 of payload with no reader (R3 #17b). Signal fires record a
+		// timestamp-only entry; event fires keep their snapshot (it IS the
+		// previous-event baseline).
+		snapshot := j.Snapshot
+		if j.Trigger.Service == triggersrepo.ServiceSignal {
+			snapshot = nil
+		}
+		if err := d.state.RecordFire(ctx, j.Trigger.ID, metric, j.VehicleDID, time.Now().UTC(), snapshot); err != nil {
 			d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("state recorder write failed")
 		}
 	}
