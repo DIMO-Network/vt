@@ -92,6 +92,14 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 	require.Error(t, err)
 	require.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
 
+	// The fanout NAK'd, so the successfully-enqueued siblings' marks must be
+	// in the ring (they are what the redelivery consults); the webhook that
+	// FAILED to enqueue must not be marked or the redelivery would skip it.
+	require.True(t, m.enqueued.Contains(enqueueKey{stream: "SIG", seq: 7, triggerID: "A"}))
+	require.True(t, m.enqueued.Contains(enqueueKey{stream: "SIG", seq: 7, triggerID: "C"}))
+	require.False(t, m.enqueued.Contains(enqueueKey{stream: "SIG", seq: 7, triggerID: "B"}),
+		"the backpressured webhook must not be marked - the redelivery has to retry it")
+
 	// Redelivery of the same stream message: the queue has drained. Only B
 	// may be attempted; re-enqueueing A/C would duplicate sends and feed the
 	// full-queue wedge.
@@ -114,6 +122,32 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 	require.NoError(t, fanoutAndFire(ctx3, m, threeWebhooks(), cloudevent.ERC721DID{},
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false))
 	assert.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
+}
+
+// TestFanoutAndFire_AckedFanoutLeavesRingUnmarked pins adversarial-review F3:
+// marks exist only to dedup the redelivery of a NAK'd message. A fanout that
+// fully succeeds ACKs the message — it never redelivers, so marking its
+// enqueues would only burn ring slots. At sustained load, all-traffic marking
+// churned the 64k ring faster than the ~30s NAK redelivery window, evicting
+// the marks that actually mattered.
+func TestFanoutAndFire_AckedFanoutLeavesRingUnmarked(t *testing.T) {
+	t.Parallel()
+	disp := &selectiveDispatcher{} // every Enqueue succeeds -> fanout ACKs
+	m := &MetricListener{
+		dispatcher:      disp,
+		enqueued:        newEnqueueDedup(1024),
+		maxFailureCount: 100,
+	}
+
+	ctx := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 42, NumDelivered: 1})
+	require.NoError(t, fanoutAndFire(ctx, m, threeWebhooks(), cloudevent.ERC721DID{},
+		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false))
+	require.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
+
+	for _, id := range []string{"A", "B", "C"} {
+		assert.False(t, m.enqueued.Contains(enqueueKey{stream: "SIG", seq: 42, triggerID: id}),
+			"an ACK'd fanout must not consume ring capacity - no redelivery will ever read the marks")
+	}
 }
 
 // TestEnqueueDedup_Bounded: the mark set must stay bounded — oldest entries

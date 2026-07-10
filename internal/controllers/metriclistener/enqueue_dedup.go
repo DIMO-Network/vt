@@ -2,12 +2,16 @@ package metriclistener
 
 import "sync"
 
-// defaultEnqueueDedupSize bounds the redelivery-dedup mark set. Entries only
-// matter for the redelivery window of a NAK'd message (BackpressureNakDelay ×
-// MaxDeliver, minutes), so the cap is a memory ceiling, not a working-set
-// sizing knob: at 64k entries × ~64 bytes the set tops out around 4 MiB.
-// Overflow evicts the oldest marks, whose messages have almost certainly
-// already been acked or DLQ'd.
+// defaultEnqueueDedupSize bounds the redelivery-dedup mark set. Only fanouts
+// that end in a backpressure NAK write marks (adversarial review F3 - an
+// ACK'd message never redelivers, so its marks would never be read), so the
+// working set is NAK'd traffic only: 64k slots ÷ the 30s BackpressureNakDelay
+// sustains ~2.1k BACKPRESSURED enqueues/s before FIFO eviction outpaces the
+// redelivery window - and sustained backpressure at that rate means the
+// dispatch queue itself is the bottleneck to fix. Memory ceiling: at 64k
+// entries × ~64 bytes the set tops out around 4 MiB. Overflow evicts the
+// oldest marks, whose messages have almost certainly already been
+// redelivered or DLQ'd; a miss is a harmless duplicate enqueue.
 const defaultEnqueueDedupSize = 64 * 1024
 
 // enqueueKey identifies one webhook enqueue for one specific stream message:
@@ -22,10 +26,10 @@ type enqueueKey struct {
 }
 
 // enqueueDedup is a bounded, FIFO-evicting mark set recording which webhooks
-// were successfully ENQUEUED for a given stream message, so a redelivery
-// (after a partial-fanout backpressure NAK) skips the siblings that already
-// made it through instead of re-feeding the full dispatch queue (scale
-// review #6).
+// were successfully ENQUEUED for a stream message whose fanout ended in a
+// backpressure NAK, so the redelivery skips the siblings that already made
+// it through instead of re-feeding the full dispatch queue (scale review
+// #6). Fully-ACK'd fanouts never touch the set (adversarial review F3).
 //
 // In-process only, by design: a redelivery may land on another pod whose set
 // has no marks — the miss is a harmless duplicate enqueue, deduped by the

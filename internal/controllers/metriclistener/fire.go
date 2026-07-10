@@ -83,13 +83,14 @@ func fanoutAndFire[E any](
 	var (
 		mu    sync.Mutex
 		bpErr error
+		marks enqueueMarks
 	)
 	for _, wh := range webhooks {
 		if redelivered && m.enqueued.Contains(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, triggerID: wh.Trigger.ID}) {
 			continue
 		}
 		group.Go(func() error {
-			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build, historyReferenced)
+			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build, historyReferenced, &marks)
 			if err == nil {
 				return nil
 			}
@@ -118,7 +119,43 @@ func fanoutAndFire[E any](
 		})
 	}
 	_ = group.Wait() // goroutines only return nil; errors are collected above
+	// Flush the fanout's enqueue marks into the dedup ring ONLY when the
+	// message is about to NAK (adversarial review F3): marks exist solely so
+	// the redelivery skips already-enqueued siblings, and only a NAK'd
+	// message ever redelivers. Marking every enqueue of every message (the
+	// previous behavior) filled the ring with entries no redelivery would
+	// ever read — at sustained load the FIFO eviction churned real marks out
+	// before the ~30s NAK redelivery landed, silently disabling the dedup
+	// exactly when it was needed. An ACK'd fanout leaves the ring untouched.
+	if bpErr != nil {
+		marks.flushInto(m.enqueued)
+	}
 	return bpErr
+}
+
+// enqueueMarks collects the enqueue-dedup keys of one fanout's successful
+// dispatcher hand-offs. Appended concurrently by the fanout's errgroup
+// goroutines; flushed into the listener's ring by fanoutAndFire iff the
+// fanout returns backpressure (the message will NAK and redeliver).
+type enqueueMarks struct {
+	mu   sync.Mutex
+	keys []enqueueKey
+}
+
+func (c *enqueueMarks) add(k enqueueKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keys = append(c.keys, k)
+}
+
+// flushInto writes the collected marks into the dedup ring. Nil-safe on d
+// (tests build listeners without a ring).
+func (c *enqueueMarks) flushInto(d *enqueueDedup) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, k := range c.keys {
+		d.Add(k)
+	}
 }
 
 // anyReferencesPrevious reports whether ANY webhook in the fanout compiled a
@@ -149,6 +186,7 @@ func evalAndFire[E any](
 	evaluate triggerEvalFn[E],
 	build payloadBuilder[E],
 	historyReferenced bool,
+	marks *enqueueMarks,
 ) error {
 	result, err := evaluate(ctx, wh.Trigger, wh.Program, wh.ReferencesPrevious, eval)
 	if err != nil {
@@ -172,5 +210,5 @@ func evalAndFire[E any](
 	if err != nil {
 		return fmt.Errorf("failed to create webhook payload: %w", err)
 	}
-	return m.handleTriggeredWebhook(ctx, wh.Trigger, raw, payload, historyReferenced)
+	return m.handleTriggeredWebhook(ctx, wh.Trigger, raw, payload, historyReferenced, marks)
 }

@@ -70,10 +70,12 @@ type MetricListener struct {
 	triggerGate      TriggerGate
 	maxFailureCount  int
 	// enqueued marks (stream message, trigger) pairs whose webhook was
-	// successfully handed to the dispatcher, so a redelivery of the same
-	// message (after a backpressure NAK) skips them instead of re-feeding
-	// the full queue (scale review #6). nil (tests) disables the dedup —
-	// enqueueDedup methods are nil-safe.
+	// successfully handed to the dispatcher ON A FANOUT THAT ENDED IN A
+	// BACKPRESSURE NAK, so the redelivery of that message skips them instead
+	// of re-feeding the full queue (scale review #6). Fully-ACK'd fanouts
+	// never write marks - no redelivery will ever read them (adversarial
+	// review F3). nil (tests) disables the dedup — enqueueDedup methods are
+	// nil-safe.
 	enqueued *enqueueDedup
 }
 
@@ -108,8 +110,11 @@ func NewMetricsListener(wc WebhookCache,
 // then we Enqueue. ErrQueueFull bubbles back to the JetStream handler which
 // nak's it with the long backpressure delay. historyReferenced flags whether
 // the signal_history baseline write has any reader on this metric (see
-// anyReferencesPrevious).
-func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload], historyReferenced bool) error {
+// anyReferencesPrevious). marks collects the successful enqueue for this
+// fanout; fanoutAndFire flushes it into the dedup ring only if the message
+// ends up NAK'ing (adversarial review F3 - an ACK'd message never
+// redelivers, so its marks would only churn the ring).
+func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload], historyReferenced bool, marks *enqueueMarks) error {
 	if !m.ShouldAttemptWebhook(trigger) {
 		return nil
 	}
@@ -128,13 +133,13 @@ func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *mo
 	}); err != nil {
 		return err
 	}
-	// Mark the successful enqueue against this stream message so a
-	// redelivery (backpressure NAK on a sibling) doesn't re-enqueue it.
-	// Marked at enqueue - not delivery - because enqueue is the point past
+	// Collect the successful enqueue against this stream message so that IF
+	// the fanout NAKs (a sibling hit backpressure), the redelivery skips it.
+	// Collected at enqueue - not delivery - because enqueue is the point past
 	// which the dispatcher owns the job and re-running the fanout would
 	// duplicate it.
-	if meta, ok := vtnats.MsgMetaFromContext(ctx); ok {
-		m.enqueued.Add(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, triggerID: trigger.ID})
+	if meta, ok := vtnats.MsgMetaFromContext(ctx); ok && marks != nil {
+		marks.add(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, triggerID: trigger.ID})
 	}
 	return nil
 }
