@@ -99,12 +99,19 @@ func TestNATSExclusiveFlow(t *testing.T) {
 
 	developer := tc.Auth.NewDeveloper(t, devAddress, tc.Settings.PublicURL)
 
+	// The condition references previousValueNumber so this subscriber counts
+	// as a transition trigger: the signal_history baseline write below is
+	// only performed when SOME subscriber on the metric reads previous
+	// values (scale review #17a) - a plain threshold trigger would (by
+	// design) leave signal_history empty. First-time fire still works: a KV
+	// miss evaluates against a zero-valued previous signal, so 42 > 10 and
+	// 42 != 0 both hold.
 	regBody, _ := json.Marshal(webhook.RegisterWebhookRequest{
 		Service:           triggersrepo.ServiceSignal,
 		MetricName:        "vss.speed",
-		Condition:         "valueNumber > 10",
+		Condition:         "valueNumber > 10 && valueNumber != previousValueNumber",
 		CoolDownPeriod:    0,
-		Description:       "exclusive e2e: speed > 10",
+		Description:       "exclusive e2e: speed > 10 (transition)",
 		TargetURL:         receiver.URL(),
 		Status:            triggersrepo.StatusEnabled,
 		VerificationToken: "test-verification-token",
