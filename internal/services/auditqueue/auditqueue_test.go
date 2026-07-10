@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
@@ -17,16 +18,19 @@ type fakePublisher struct {
 	err   error
 }
 
-func (f *fakePublisher) PublishTriggerFired(ctx context.Context, _ string, _ []byte) error {
+func (f *fakePublisher) PublishTriggerFiredAsync(ctx context.Context, _ string, _ []byte) (jetstream.PubAckFuture, error) {
 	f.calls.Add(1)
 	if f.delay > 0 {
 		select {
 		case <-time.After(f.delay):
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 	}
-	return f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return ackedFuture(), nil
 }
 
 func TestQueueDrains(t *testing.T) {

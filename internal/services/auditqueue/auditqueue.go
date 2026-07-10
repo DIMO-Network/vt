@@ -4,7 +4,8 @@
 // that's tens of thousands of goroutines wedged on a slow audit broker.
 // This package collapses those goroutines into a single fixed-size queue
 // with a tiny drainer pool, trading "audit always sent" for "service never
-// stalls when audit is slow." Audit loss is observable via dropped_total.
+// stalls when audit is slow." Audit loss is observable via dropped_total
+// (buffer overflow) and publish_failed_total (server did not ack).
 package auditqueue
 
 import (
@@ -12,12 +13,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
 )
 
 // Publisher is the minimal contract the queue needs from the NATS client.
+// The async publish returns the JetStream ack future so the drainer can
+// await server-side persistence: counting enqueues instead of acks made
+// persist failures (no quorum, stream at MaxBytes DiscardOld) invisible and
+// published_total an overcount - silent billing loss (scale review #7).
 type Publisher interface {
-	PublishTriggerFired(ctx context.Context, owner string, record []byte) error
+	PublishTriggerFiredAsync(ctx context.Context, owner string, record []byte) (jetstream.PubAckFuture, error)
 }
 
 // Entry is one queued audit publish. The dispatcher hands us already-
@@ -31,14 +37,24 @@ type Entry struct {
 // Config tunes the queue.
 type Config struct {
 	// Workers is the number of drainer goroutines reading from the buffer.
-	// 2-4 is typically plenty since each publish is a sub-ms async ack.
+	// Each worker publishes a batch of up to publishBatchSize records
+	// pipelined, then awaits their server acks (~1 broker RTT per batch), so
+	// throughput is roughly Workers * publishBatchSize / RTT - far above any
+	// realistic fire rate at the defaults.
 	Workers int
 	// Buffer is the channel size. Set comfortably above expected steady-
 	// state fire rate * publish RTT.
 	Buffer int
-	// PublishTimeout caps each individual PublishTriggerFired call.
+	// PublishTimeout caps one batch publish + ack await. Records whose ack
+	// hasn't arrived by then count as failed (persistence unconfirmed).
 	PublishTimeout time.Duration
 }
+
+// publishBatchSize is how many buffered records one drainer pipelines into
+// PublishAsync before awaiting their acks. Batching keeps ack-awaiting from
+// serializing throughput to one broker RTT per record while still bounding
+// how much the worker has in flight.
+const publishBatchSize = 64
 
 // Queue is a bounded buffer of audit publishes drained by a small pool.
 type Queue struct {
@@ -60,7 +76,10 @@ func New(cfg Config, p Publisher, log zerolog.Logger) *Queue {
 		cfg.Buffer = 1024
 	}
 	if cfg.PublishTimeout <= 0 {
-		cfg.PublishTimeout = 5 * time.Second
+		// Covers publish enqueue + server ack for a whole batch. 10s is
+		// generous for a healthy cluster; a stalled broker fails the batch
+		// into failed_total instead of wedging the drainer forever.
+		cfg.PublishTimeout = 10 * time.Second
 	}
 	return &Queue{
 		cfg:       cfg,
@@ -122,7 +141,7 @@ func (q *Queue) drain(id int) {
 					if !ok {
 						return
 					}
-					q.publishEntry(&log, e)
+					q.publishBatch(&log, q.collectBatch(e))
 				default:
 					return
 				}
@@ -131,22 +150,69 @@ func (q *Queue) drain(id int) {
 			if !ok {
 				return
 			}
-			q.publishEntry(&log, e)
+			q.publishBatch(&log, q.collectBatch(e))
 		}
 	}
 }
 
-// publishEntry performs one bounded audit publish and records its metrics.
-func (q *Queue) publishEntry(log *zerolog.Logger, e Entry) {
+// collectBatch greedily drains up to publishBatchSize-1 more buffered entries
+// behind the first one, without blocking. Under load a worker publishes a
+// full pipelined batch per ack round-trip; when idle it degrades to
+// batch-of-one with no added latency.
+func (q *Queue) collectBatch(first Entry) []Entry {
+	batch := append(make([]Entry, 0, publishBatchSize), first)
+	for len(batch) < publishBatchSize {
+		select {
+		case e, ok := <-q.ch:
+			if !ok {
+				return batch
+			}
+			batch = append(batch, e)
+		default:
+			return batch
+		}
+	}
+	return batch
+}
+
+// publishBatch pipelines the batch into PublishAsync, then awaits every ack.
+// published_total counts ONLY server-acked records; a NACK or an ack that
+// doesn't arrive within PublishTimeout counts into failed_total - both are
+// unconfirmed billing records and must be visible (scale review #7).
+func (q *Queue) publishBatch(log *zerolog.Logger, batch []Entry) {
 	queueDepth.Set(float64(len(q.ch)))
 	pubCtx, cancel := context.WithTimeout(context.Background(), q.cfg.PublishTimeout)
 	defer cancel()
-	started := time.Now()
-	if err := q.publisher.PublishTriggerFired(pubCtx, e.Owner, e.Record); err != nil {
-		errorTotal.Inc()
-		log.Warn().Err(err).Str("owner", e.Owner).Msg("audit publish failed")
-	} else {
-		publishedTotal.Inc()
+
+	// Phase 1: enqueue all publishes. The client's async-pending ceiling
+	// (NATS_PUBLISH_ASYNC_MAX_PENDING) is the in-flight guard; a stall there
+	// surfaces as blocked time on this call, observable via
+	// publish_blocked_seconds.
+	futures := make([]jetstream.PubAckFuture, 0, len(batch))
+	for i := range batch {
+		started := time.Now()
+		future, err := q.publisher.PublishTriggerFiredAsync(pubCtx, batch[i].Owner, batch[i].Record)
+		publishBlocked.Observe(time.Since(started).Seconds())
+		if err != nil {
+			errorTotal.Inc()
+			log.Warn().Err(err).Str("owner", batch[i].Owner).Msg("audit publish failed")
+			continue
+		}
+		futures = append(futures, future)
 	}
-	publishBlocked.Observe(time.Since(started).Seconds())
+
+	// Phase 2: await the server verdict for each record. Acks for a batch
+	// arrive concurrently, so this costs ~1 broker RTT total, not per record.
+	for _, future := range futures {
+		select {
+		case <-future.Ok():
+			publishedTotal.Inc()
+		case err := <-future.Err():
+			failedTotal.Inc()
+			log.Warn().Err(err).Msg("audit publish not acked (record not persisted)")
+		case <-pubCtx.Done():
+			failedTotal.Inc()
+			log.Warn().Err(pubCtx.Err()).Msg("audit publish ack timeout (persistence unconfirmed)")
+		}
+	}
 }
