@@ -375,24 +375,30 @@ func (wc *WebhookCache) buildCompiledIndex(ctx context.Context, triggerIDs map[s
 	wc.mu.RUnlock()
 	reused := len(out)
 
+	var fresh map[string]*Webhook
 	if len(missing) > 0 {
-		fresh := wc.compileTriggersParallel(ctx, missing)
-		wc.mu.Lock()
-		for id, w := range fresh {
-			wc.compiled[id] = w
-			out[id] = w
-		}
-		// Evict compiled entries that no longer have any subscribers so
-		// the map stays bounded as triggers churn. Comparing against
-		// triggerIDs (the *current* subscription set) is the right
-		// invariant - anything not in there isn't being dispatched on.
-		for id := range wc.compiled {
-			if _, ok := triggerIDs[id]; !ok {
-				delete(wc.compiled, id)
-			}
-		}
-		wc.mu.Unlock()
+		fresh = wc.compileTriggersParallel(ctx, missing)
 	}
+	wc.mu.Lock()
+	for id, w := range fresh {
+		wc.compiled[id] = w
+		out[id] = w
+	}
+	// Evict compiled entries that no longer have any subscribers so the map
+	// stays bounded as triggers churn. Comparing against triggerIDs (the
+	// *current* subscription set) is the right invariant - anything not in
+	// there isn't being dispatched on. This sweep runs on EVERY refresh, not
+	// just when something new needed compiling (scale review #18): a trigger
+	// can lose its last subscriber without any CRUD broadcast (the
+	// permission-denied DeleteVehicleSubscription path), and gating the sweep
+	// on len(missing) > 0 left that trigger's row, decrypted signing secret,
+	// and cel.Program resident indefinitely on a stable config.
+	for id := range wc.compiled {
+		if _, ok := triggerIDs[id]; !ok {
+			delete(wc.compiled, id)
+		}
+	}
+	wc.mu.Unlock()
 	return out, reused
 }
 
