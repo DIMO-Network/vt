@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/DIMO-Network/model-garage/pkg/vss"
@@ -23,6 +24,38 @@ type SignalEvaluationData struct {
 	VehicleDID string
 	Def        signals.SignalDefinition
 	RawData    json.RawMessage
+	// PrevLoader memoizes the previous-signal (signal_history) KV read across
+	// every webhook evaluated for this ONE inbound message. The listener
+	// creates a fresh loader per message; nil (tests, callers without a
+	// fanout) falls back to a per-call read. See PreviousSignalLoader.
+	PrevLoader *PreviousSignalLoader
+}
+
+// PreviousSignalLoader is a per-message, single-flight memo for the
+// signal_history KV read (scale review #5). Within one inbound message's
+// fanout every transition trigger on the same (vehicle, metric) reads the
+// SAME signal_history key — the fanout shares one SignalEvaluationData, and
+// all webhooks in a dispatch bucket share the vehicle and metric by
+// construction (the webhook cache buckets by service:metricName). Without the
+// memo, N transition webhooks cost N identical KV round-trips to the bucket's
+// raft leader per sample.
+//
+// Scope is strictly one message's fanout: the loader lives on the
+// SignalEvaluationData and dies with it. It must NEVER become a cross-message
+// cache — RecordFire on another replica can update the baseline between
+// messages, and a longer-lived memo would evaluate transitions against a
+// stale previous value.
+type PreviousSignalLoader struct {
+	once sync.Once
+	sig  vss.Signal
+}
+
+// Load returns the memoized previous signal, invoking fetch exactly once
+// across all concurrent callers (fanoutAndFire evaluates webhooks in an
+// errgroup; sync.Once gives the single-flight guarantee).
+func (l *PreviousSignalLoader) Load(fetch func() vss.Signal) vss.Signal {
+	l.once.Do(func() { l.sig = fetch() })
+	return l.sig
 }
 
 // EventEvaluationData is a struct that contains the data needed to evaluate an event trigger.
@@ -107,7 +140,18 @@ func (t *TriggerEvaluator) EvaluateSignalTrigger(ctx context.Context, trigger *m
 	// previousSignal produces the same result and costs no round trip.
 	var previousSignal vss.Signal
 	if referencesPrevious {
-		previousSignal = t.lookupPreviousSignal(ctx, signal.VehicleDID, trigger.MetricName)
+		if signal.PrevLoader != nil {
+			// Memoized per-message: the first transition webhook in the
+			// fanout pays the KV round-trip, siblings reuse the result. The
+			// closure's (vehicle, metric) is safe to capture from THIS
+			// trigger because every webhook sharing the eval data shares the
+			// metric (webhook-cache buckets are keyed service:metricName).
+			previousSignal = signal.PrevLoader.Load(func() vss.Signal {
+				return t.lookupPreviousSignal(ctx, signal.VehicleDID, trigger.MetricName)
+			})
+		} else {
+			previousSignal = t.lookupPreviousSignal(ctx, signal.VehicleDID, trigger.MetricName)
+		}
 	}
 
 	conditionMet, err := celcondition.EvaluateSignalCondition(program, &signal.Signal, &previousSignal, signal.Def.ValueType)
