@@ -479,16 +479,16 @@ retryLoop:
 			return
 		}
 		lastErr = err
-		// Only a TRANSPORT failure (host unreachable) or a 429 counts against
-		// the host circuit breaker. Any other HTTP-status failure (4xx/5xx)
-		// means the host responded, so it must NOT trip the shared per-host
-		// breaker and fast-fail a healthy sibling trigger pointing at the same
-		// host (finding #4a). 429 is the exception (scale review #15): rate
-		// limiting is a host-level "slow down" aimed at the fleet, so a
-		// receiver 429-ing everything trips the breaker and fails fast for the
-		// cooldown instead of every worker taking its own hit. The per-trigger
-		// gate + FailureCount still advance for every failure in onFailure.
-		if d.hostBreaker != nil && (errors.Is(err, webhooksender.ErrUnreachable) || errors.Is(err, webhooksender.ErrRateLimited)) {
+		// Only a TRANSPORT failure (host unreachable) counts against the host
+		// circuit breaker. Any HTTP-status failure (4xx/5xx) means the host
+		// responded, so it must NOT trip the shared per-host breaker and
+		// fast-fail a healthy sibling trigger pointing at the same host
+		// (finding #4a). That includes 429 (adversarial review F1): a
+		// rate-limiting receiver is alive and asking to slow down - an open
+		// breaker would fail EVERY job to that host with a WebhookFailureCode
+		// error, so innocent sibling triggers on a shared receiver would
+		// accumulate failure counts toward permanent disablement.
+		if d.hostBreaker != nil && errors.Is(err, webhooksender.ErrUnreachable) {
 			d.hostBreaker.RecordFailure(host)
 		}
 		// Permanent errors (4xx other than 408/425/429) won't recover on
@@ -500,17 +500,48 @@ retryLoop:
 		}
 		// Rate-limited (429): retrying in-worker at 100ms/500ms is exactly
 		// what the receiver asked us not to do, and it parks this worker
-		// ~600ms+RTT per job. Fail the attempt now — it counts as a normal
-		// delivery failure in onFailure — and let the breaker cooldown pace
-		// the host. (Scheduling a retry at the receiver's Retry-After is out
-		// of scope; the sender logs the hint.)
+		// ~600ms+RTT per job. Stop now - the outcome is handled below as a
+		// receiver-requested shed, not a delivery failure. (Scheduling a
+		// retry at the receiver's Retry-After is out of scope; the hint is
+		// logged in onRateLimited.)
 		if errors.Is(err, webhooksender.ErrRateLimited) {
 			break retryLoop
 		}
 	}
+	// Third outcome (adversarial review F1): the receiver rate limited us.
+	// Neither a success nor a failure - no FailureCount bookkeeping in
+	// either direction, no breaker feed. The fire is dropped for this
+	// delivery (receiver-requested shed); receiver-side dedup by the
+	// deterministic webhook ID plus at-least-once redelivery upstream may
+	// still retry the whole message.
+	if errors.Is(lastErr, webhooksender.ErrRateLimited) {
+		d.onRateLimited(j, lastErr)
+		deliveryTotal.WithLabelValues("rate_limited").Inc()
+		deliveryLatency.WithLabelValues("rate_limited").Observe(time.Since(start).Seconds())
+		return
+	}
 	d.onFailure(ctx, j, lastErr)
 	deliveryTotal.WithLabelValues("error").Inc()
 	deliveryLatency.WithLabelValues("error").Observe(time.Since(start).Seconds())
+}
+
+// onRateLimited handles the 429 outcome (adversarial review F1). It must NOT
+// increment the trigger's persistent FailureCount or advance the live trigger
+// gate - at MAX_WEBHOOK_FAILURE_COUNT the trigger flips StatusFailed and is
+// dropped from the cache permanently (re-enable requires a delivery success
+// that can then never happen), which is the wrong fate for a trigger whose
+// receiver is merely asking the fleet to slow down. It must not reset the
+// failure count either: a shed says nothing about whether the target works.
+func (d *Dispatcher) onRateLimited(j Job, err error) {
+	rateLimitedTotal.Inc()
+	evt := d.log.Warn().Err(err).
+		Str("triggerId", j.Trigger.ID).
+		Str("targetUri", j.Trigger.TargetURI)
+	var rl *webhooksender.RateLimitedError
+	if errors.As(err, &rl) && rl.RetryAfter > 0 {
+		evt = evt.Dur("retryAfter", rl.RetryAfter)
+	}
+	evt.Msg("webhook receiver rate limited (429); fire dropped, not counted as failure")
 }
 
 func (d *Dispatcher) onSuccess(ctx context.Context, j Job, body []byte) {

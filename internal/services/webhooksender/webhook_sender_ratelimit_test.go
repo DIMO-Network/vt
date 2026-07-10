@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
@@ -16,8 +17,10 @@ import (
 // TestSendWebhook_429IsRateLimitedNotPermanent pins the scale-review #15
 // sentinel: a 429 response must wrap ErrRateLimited (distinct from both
 // ErrPermanent and ErrUnreachable) so the dispatcher can skip its in-worker
-// retry AND feed the per-host breaker. It must NOT be ErrPermanent - the
-// receiver will recover once the fleet backs off.
+// retry and treat the outcome as a receiver-requested shed rather than a
+// delivery failure (adversarial review F1). It must NOT be ErrPermanent -
+// the receiver will recover once the fleet backs off. The parsed Retry-After
+// hint rides the error as RateLimitedError so the dispatcher can log it.
 func TestSendWebhook_429IsRateLimitedNotPermanent(t *testing.T) {
 	t.Parallel()
 	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -32,6 +35,10 @@ func TestSendWebhook_429IsRateLimitedNotPermanent(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrRateLimited), "429 must wrap ErrRateLimited")
 	assert.False(t, errors.Is(err, ErrPermanent), "429 is not permanent - the receiver recovers when we back off")
 	assert.False(t, errors.Is(err, ErrUnreachable), "the host responded; it is not unreachable")
+
+	var rl *RateLimitedError
+	require.True(t, errors.As(err, &rl), "429 must carry RateLimitedError for the Retry-After hint")
+	assert.Equal(t, 30*time.Second, rl.RetryAfter, "the Retry-After hint must be parsed onto the error")
 }
 
 // TestSendWebhook_408And425StayRetryable: only 429 gets the new sentinel;

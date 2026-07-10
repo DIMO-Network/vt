@@ -52,4 +52,15 @@ var (
 		Name:      "circuit_open_total",
 		Help:      "Number of sends skipped fast because the per-host circuit breaker was open. A dead receiver stops parking workers once it trips.",
 	})
+
+	// rateLimitedTotal is the third delivery outcome (adversarial review F1):
+	// the receiver answered 429, so the fire was shed at its request - neither
+	// a success nor a failure, and deliberately NOT counted toward the
+	// trigger's FailureCount or the per-host breaker.
+	rateLimitedTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "vt",
+		Subsystem: "webhook",
+		Name:      "rate_limited_total",
+		Help:      "Number of webhook fires dropped because the receiver responded 429. A receiver-requested shed: not a delivery failure, not counted toward trigger auto-disable.",
+	})
 )
