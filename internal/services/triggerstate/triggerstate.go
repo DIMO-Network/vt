@@ -43,7 +43,7 @@ const allowableTimeSkew = 5 * time.Minute
 type Store interface {
 	LastFire(ctx context.Context, triggerID string, vehicleDID string) (Record, bool, error)
 	LastMetric(ctx context.Context, vehicleDID string, metricName string) (MetricRecord, bool, error)
-	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error
+	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, stateSnapshot, historySnapshot json.RawMessage) error
 }
 
 // Record is the JSON payload stored per (trigger, vehicle) key in the
@@ -180,14 +180,20 @@ func (s *KVStore) LastMetric(ctx context.Context, vehicleDID string, metricName 
 // metricName may be empty when the caller does not have a per-metric concept
 // (unit tests) or when no subscriber on the metric references a previous
 // value; in that case the signal_history write is skipped.
-func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error {
+//
+// The two snapshots are separate arguments because they have different
+// readers (R3 #17b): stateSnapshot feeds trigger_state (read only by the
+// events path's lookupPreviousEvent — nil for signal fires, whose cooldown
+// needs only LastFiredAt), while historySnapshot feeds signal_history (the
+// previousValue() baseline — never dropped when the history write happens).
+func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, stateSnapshot, historySnapshot json.RawMessage) error {
 	now := at.UTC()
 	if s != nil && s.state != nil {
 		body, err := json.Marshal(Record{
 			LastFiredAt:  now,
 			TriggerID:    triggerID,
 			AssetDID:     vehicleDID,
-			LastSnapshot: snapshot,
+			LastSnapshot: stateSnapshot,
 		})
 		if err != nil {
 			return fmt.Errorf("kv encode trigger_state: %w", err)
@@ -213,7 +219,7 @@ func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, 
 		LastFiredAt:  now,
 		AssetDID:     vehicleDID,
 		MetricName:   metricName,
-		LastSnapshot: snapshot,
+		LastSnapshot: historySnapshot,
 	})
 	if err != nil {
 		return fmt.Errorf("kv encode signal_history: %w", err)
@@ -222,7 +228,7 @@ func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, 
 	// not delivery time). When either side has no parseable timestamp we
 	// degrade to the old last-writer-wins rather than silently wedging the
 	// baseline on one bad record.
-	incomingTS := snapshotTimestamp(snapshot)
+	incomingTS := snapshotTimestamp(historySnapshot)
 	guard := func(current []byte) bool {
 		if incomingTS.IsZero() {
 			return true

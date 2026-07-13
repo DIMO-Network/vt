@@ -19,10 +19,10 @@ import (
 // or per developer, so multiple webhooks on the same receiver share the
 // budget naturally.
 type hostLimiter struct {
-	mu        sync.Mutex
-	limiters  map[string]*rate.Limiter
-	rps       rate.Limit
-	burst     int
+	mu       sync.Mutex
+	limiters map[string]*rate.Limiter
+	rps      rate.Limit
+	burst    int
 }
 
 // newHostLimiter builds a limiter that allows `rps` requests per second per

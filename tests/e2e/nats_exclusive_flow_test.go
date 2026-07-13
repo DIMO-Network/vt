@@ -172,7 +172,10 @@ func TestNATSExclusiveFlow(t *testing.T) {
 	require.Equal(t, "vss.speed", data["metricName"].(string))
 
 	// Verify trigger state KV captured the fire so other replicas would honor
-	// the cooldown without reading Postgres.
+	// the cooldown without reading Postgres. A SIGNAL trigger's record is
+	// timestamp-only: the snapshot is dropped there (R3 #17b, dead write —
+	// only the events path reads it) while signal_history keeps the value
+	// baseline, asserted below.
 	require.Eventually(t, func() bool {
 		kv, err := js.KeyValue(t.Context(), settingsCopy.NATS.TriggerStateBucket)
 		if err != nil {
@@ -186,7 +189,7 @@ func TestNATSExclusiveFlow(t *testing.T) {
 		if err := json.Unmarshal(entry.Value(), &rec); err != nil {
 			return false
 		}
-		return !rec.LastFiredAt.IsZero() && rec.TriggerID == webhookID && rec.AssetDID == assetDid && len(rec.LastSnapshot) > 0
+		return !rec.LastFiredAt.IsZero() && rec.TriggerID == webhookID && rec.AssetDID == assetDid && len(rec.LastSnapshot) == 0
 	}, 5*time.Second, 100*time.Millisecond, "trigger state KV missing fire record")
 
 	// Verify signal_history KV captured the per-metric snapshot.

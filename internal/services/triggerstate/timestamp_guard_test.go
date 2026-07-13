@@ -145,17 +145,17 @@ func TestRecordFire_SignalHistorySkipsOlderSnapshot(t *testing.T) {
 	t3 := t1.Add(2 * time.Minute)
 
 	// Baseline lands at T2.
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t2)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t2), snapshotAt(t2)))
 	require.Equal(t, snapshotAt(t2), historyRecord(t, history, did, "vss.speed").LastSnapshot)
 
 	// A slow delivery of the OLDER T1 signal completes now: must not regress
 	// the baseline.
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t1)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t1), snapshotAt(t1)))
 	assert.Equal(t, snapshotAt(t2), historyRecord(t, history, did, "vss.speed").LastSnapshot,
 		"an older snapshot must not overwrite a newer baseline")
 
 	// A genuinely newer signal advances it.
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t3)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t3), snapshotAt(t3)))
 	assert.Equal(t, snapshotAt(t3), historyRecord(t, history, did, "vss.speed").LastSnapshot)
 }
 
@@ -173,12 +173,12 @@ func TestRecordFire_SignalHistoryFutureGarbageIsOverwritten(t *testing.T) {
 	garbage := now.Add(2 * time.Hour) // way past allowableTimeSkew: broken RTC
 
 	// The garbage-timestamped snapshot lands first and becomes the baseline.
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(garbage)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(garbage), snapshotAt(garbage)))
 	require.Equal(t, snapshotAt(garbage), historyRecord(t, history, did, "vss.speed").LastSnapshot)
 
 	// A legitimate current signal must overwrite it despite comparing older -
 	// the stored value is beyond the future-sanity bound and treated garbage.
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(now)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(now), snapshotAt(now)))
 	assert.Equal(t, snapshotAt(now), historyRecord(t, history, did, "vss.speed").LastSnapshot,
 		"a stored future-garbage timestamp must not wedge the baseline; the legit write must land")
 }
@@ -195,11 +195,11 @@ func TestRecordFire_SignalHistoryLegitimateSkewStillGuards(t *testing.T) {
 	now := time.Now().UTC()
 	skewed := now.Add(time.Minute) // within allowableTimeSkew: plausible clock skew
 
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(skewed)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(skewed), snapshotAt(skewed)))
 
 	// An older incoming snapshot must still be skipped.
 	older := now.Add(-time.Minute)
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(older)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, now, snapshotAt(older), snapshotAt(older)))
 	assert.Equal(t, snapshotAt(skewed), historyRecord(t, history, did, "vss.speed").LastSnapshot,
 		"legitimate small clock skew must keep the newest-snapshot-wins guard intact")
 }
@@ -216,12 +216,12 @@ func TestRecordFire_TriggerStateKeepsMaxLastFired(t *testing.T) {
 	older := newer.Add(-time.Hour)
 	newest := newer.Add(time.Minute)
 
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "", did, newer, snapshotAt(newer)))
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "", did, older, snapshotAt(older)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "", did, newer, snapshotAt(newer), snapshotAt(newer)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "", did, older, snapshotAt(older), snapshotAt(older)))
 	assert.Equal(t, newer, stateRecord(t, state, "trig", did).LastFiredAt,
 		"an older fire time must not regress the cooldown baseline")
 
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "", did, newest, snapshotAt(newest)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "", did, newest, snapshotAt(newest), snapshotAt(newest)))
 	assert.Equal(t, newest, stateRecord(t, state, "trig", did).LastFiredAt)
 }
 
@@ -236,13 +236,13 @@ func TestRecordFire_CASConflictRetriesAndAppliesNewer(t *testing.T) {
 	t1 := time.Date(2026, 7, 9, 11, 0, 0, 0, time.UTC)
 	t2 := t1.Add(time.Minute)
 
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t1)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t1), snapshotAt(t1)))
 
 	// Next Update loses the CAS race once; the retry must re-read and land.
 	history.mu.Lock()
 	history.failUpdates = 1
 	history.mu.Unlock()
-	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t2)))
+	require.NoError(t, s.RecordFire(context.Background(), "trig", "vss.speed", did, time.Now(), snapshotAt(t2), snapshotAt(t2)))
 	assert.Equal(t, snapshotAt(t2), historyRecord(t, history, did, "vss.speed").LastSnapshot,
 		"a CAS conflict must be retried and the newer snapshot applied")
 	history.mu.Lock()

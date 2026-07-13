@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,7 @@ type recordingState struct {
 	metrics []string
 }
 
-func (s *recordingState) RecordFire(_ context.Context, _, metricName string, _ string, _ time.Time, _ json.RawMessage) error {
+func (s *recordingState) RecordFire(_ context.Context, _, metricName string, _ string, _ time.Time, _, _ json.RawMessage) error {
 	s.mu.Lock()
 	s.metrics = append(s.metrics, metricName)
 	s.mu.Unlock()
@@ -108,15 +109,18 @@ func (s *captureBodySender) SendWebhookBody(_ context.Context, _ *models.Trigger
 	return nil
 }
 
-// snapshotRecordingState also captures the snapshot bytes RecordFire receives.
+// snapshotRecordingState captures the state- and history-snapshot bytes
+// RecordFire receives, separately.
 type snapshotRecordingState struct {
 	mu        sync.Mutex
-	snapshots []json.RawMessage
+	states    []json.RawMessage
+	histories []json.RawMessage
 }
 
-func (s *snapshotRecordingState) RecordFire(_ context.Context, _, _ string, _ cloudevent.ERC721DID, _ time.Time, snapshot json.RawMessage) error {
+func (s *snapshotRecordingState) RecordFire(_ context.Context, _, _ string, _ cloudevent.ERC721DID, _ time.Time, stateSnapshot, historySnapshot json.RawMessage) error {
 	s.mu.Lock()
-	s.snapshots = append(s.snapshots, snapshot)
+	s.states = append(s.states, stateSnapshot)
+	s.histories = append(s.histories, historySnapshot)
 	s.mu.Unlock()
 	return nil
 }
@@ -128,7 +132,9 @@ func (s *snapshotRecordingState) RecordFire(_ context.Context, _, _ string, _ cl
 // trigger_state for signal-service triggers was therefore a dead write —
 // (trigger x vehicle) keys x 63d TTL x R=3 of payload nothing reads. Signal
 // fires now record a timestamp-only trigger_state entry; event fires keep
-// their snapshot (it IS the previous-event baseline).
+// their snapshot (it IS the previous-event baseline). The signal_history
+// snapshot is NOT touched by #17b — it is the live previousValue() baseline
+// and must ride through untouched for BOTH services.
 func TestDispatcher_SignalTriggersSkipTriggerStateSnapshot(t *testing.T) {
 	t.Parallel()
 	state := &snapshotRecordingState{}
@@ -146,8 +152,12 @@ func TestDispatcher_SignalTriggersSkipTriggerStateSnapshot(t *testing.T) {
 
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	require.Len(t, state.snapshots, 2)
-	assert.Empty(t, state.snapshots[0], "signal-service fires must not store the dead trigger_state snapshot")
-	assert.JSONEq(t, `{"name":"harshBraking"}`, string(state.snapshots[1]),
-		"event-service fires must keep the snapshot (the previous-event baseline)")
+	require.Len(t, state.states, 2)
+	require.Len(t, state.histories, 2)
+	assert.Empty(t, state.states[0], "signal-service fires must not store the dead trigger_state snapshot")
+	assert.JSONEq(t, `{"name":"speed","value":88}`, string(state.histories[0]),
+		"signal-service fires MUST keep the signal_history snapshot — it is the previousValue() baseline")
+	assert.JSONEq(t, `{"name":"harshBraking"}`, string(state.states[1]),
+		"event-service fires must keep the trigger_state snapshot (the previous-event baseline)")
+	assert.JSONEq(t, `{"name":"harshBraking"}`, string(state.histories[1]))
 }

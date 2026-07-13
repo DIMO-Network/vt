@@ -28,13 +28,13 @@ import (
 // so a JetStream outage degrades to "weaker but still bounded" rather
 // than "unlimited."
 type clusterLimiter struct {
-	kv          jetstream.KeyValue
-	rps         float64
-	burst       int
-	fallback    *hostLimiter // used when KV operations fail
-	maxRetries  int
-	pollDelay   time.Duration
-	now         func() time.Time
+	kv         jetstream.KeyValue
+	rps        float64
+	burst      int
+	fallback   *hostLimiter // used when KV operations fail
+	maxRetries int
+	pollDelay  time.Duration
+	now        func() time.Time
 
 	// In-process backoff sleep cache so contention on a hot key doesn't
 	// pile every worker against KV at once. Each host keeps its own

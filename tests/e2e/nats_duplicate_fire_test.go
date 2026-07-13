@@ -62,7 +62,7 @@ func TestDuplicateFireProducesIdenticalIDs(t *testing.T) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			_ = store.RecordFire(ctx, triggerID, metric, did, time.Now(), []byte(`{"sourceId":"signal-abc"}`))
+			_ = store.RecordFire(ctx, triggerID, metric, did, time.Now(), []byte(`{"sourceId":"signal-abc"}`), []byte(`{"sourceId":"signal-abc"}`))
 			attempts.Add(1)
 		}()
 	}

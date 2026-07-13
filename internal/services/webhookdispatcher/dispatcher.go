@@ -79,7 +79,7 @@ type Sender interface {
 // StateRecorder persists the fire to distributed state after successful
 // delivery. RecordFire is called best-effort; errors are logged.
 type StateRecorder interface {
-	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error
+	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, stateSnapshot, historySnapshot json.RawMessage) error
 }
 
 // AuditPublisher emits a record to the trigger-fired audit stream. The
@@ -569,13 +569,15 @@ func (d *Dispatcher) onSuccess(ctx context.Context, j Job, body []byte) {
 		// previous VALUE lives in signal_history. Storing the signal JSON in
 		// trigger_state was a dead write — (trigger×vehicle) keys × 63d TTL ×
 		// R=3 of payload with no reader (R3 #17b). Signal fires record a
-		// timestamp-only entry; event fires keep their snapshot (it IS the
-		// previous-event baseline).
-		snapshot := j.Snapshot
+		// timestamp-only trigger_state entry; event fires keep their snapshot
+		// (it IS the previous-event baseline). The HISTORY snapshot is never
+		// dropped here — signal_history is the live previousValue() baseline,
+		// which is why the two snapshots are separate arguments.
+		stateSnapshot := j.Snapshot
 		if j.Trigger.Service == triggersrepo.ServiceSignal {
-			snapshot = nil
+			stateSnapshot = nil
 		}
-		if err := d.state.RecordFire(ctx, j.Trigger.ID, metric, j.VehicleDID, time.Now().UTC(), snapshot); err != nil {
+		if err := d.state.RecordFire(ctx, j.Trigger.ID, metric, j.VehicleDID, time.Now().UTC(), stateSnapshot, j.Snapshot); err != nil {
 			d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("state recorder write failed")
 		}
 	}
