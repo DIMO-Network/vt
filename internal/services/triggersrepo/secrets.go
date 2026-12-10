@@ -6,7 +6,6 @@ import (
 
 	"github.com/DIMO-Network/server-garage/pkg/richerrors"
 	"github.com/aarondl/null/v8"
-	"github.com/ethereum/go-ethereum/common"
 )
 
 // RotateSigningSecret generates a fresh per-trigger HMAC signing secret,
@@ -15,8 +14,8 @@ import (
 // surfaced to the API caller exactly once. Subsequent reads via GetTrigger*
 // expose only the stored value, which is the same secret until the next
 // rotation.
-func (r *Repository) RotateSigningSecret(ctx context.Context, triggerID string, devLicense common.Address) (string, error) {
-	trigger, err := r.GetTriggerByIDAndDeveloperLicense(ctx, triggerID, devLicense)
+func (r *Repository) RotateSigningSecret(ctx context.Context, triggerID string, owner string) (string, error) {
+	trigger, err := r.GetTriggerByIDAndOwner(ctx, triggerID, owner)
 	if err != nil {
 		return "", err
 	}

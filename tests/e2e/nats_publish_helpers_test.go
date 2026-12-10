@@ -17,24 +17,24 @@ import (
 // message on the per-signal subject the production consumers filter on. Used
 // by the exclusive-mode e2e tests to feed the NATS pipeline directly,
 // bypassing the deprecated Kafka entry.
-func publishSignal(t *testing.T, js jetstream.JetStream, assetDID cloudevent.ERC721DID, signalName string, value float64) {
+func publishSignal(t *testing.T, js jetstream.JetStream, assetDID string, signalName string, value float64) {
 	t.Helper()
 	ce := vss.PackSignals(cloudevent.CloudEventHeader{
-		Subject:  assetDID.String(),
+		Subject:  assetDID,
 		Source:   "test-source",
 		Producer: "test-producer",
 		ID:       "test-event-" + signalName,
 	}, []vss.Signal{
 		{
 			CloudEventHeader: cloudevent.CloudEventHeader{
-				Subject:  assetDID.String(),
+				Subject:  assetDID,
 				Source:   "test-source",
 				Producer: "test-producer",
 			},
 			Data: vss.SignalData{
-				Timestamp:   time.Now(),
-				Name:        signalName,
-				ValueNumber: value,
+				Timestamp:    time.Now(),
+				Name:         signalName,
+				ValueNumber:  value,
 				CloudEventID: "test-event-" + signalName,
 			},
 		},

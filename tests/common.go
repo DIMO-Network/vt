@@ -1,15 +1,18 @@
 package tests
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 )
 
-func RandomAddr(t *testing.T) common.Address {
-	walletPrivateKey, err := crypto.GenerateKey()
+// RandomDID returns a new did:dimo DID, for a webhook owner or a vehicle.
+func RandomDID(t *testing.T) string {
+	t.Helper()
+	id := make([]byte, 16)
+	_, err := rand.Read(id)
 	require.NoError(t, err)
-	return crypto.PubkeyToAddress(walletPrivateKey.PublicKey)
+	return "did:dimo:" + hex.EncodeToString(id)
 }

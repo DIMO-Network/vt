@@ -39,5 +39,5 @@ func (e constError) Error() string {
 
 func isDuplicateDisplayNameError(err error) bool {
 	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && pqErr.Code == DuplicateKeyError && pqErr.Constraint == "triggers_devaddr_display_name_uniq_ci"
+	return errors.As(err, &pqErr) && pqErr.Code == DuplicateKeyError && pqErr.Constraint == "triggers_owner_display_name_uniq"
 }

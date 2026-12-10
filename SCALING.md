@@ -73,7 +73,7 @@ Per-tenant or per-developer sharding — that's affinity routing (next).
 
 ### Trigger
 
-`vt_tokenexchange_cache_total{outcome="miss"}` rate stays
+`vt_access_cache_total{outcome="miss"}` rate stays
 above ~5% **and** webhook delivery p99 climbs because connection pools
 keep going cold.
 
@@ -85,16 +85,16 @@ receiver. At scale this means cold connection opens dominate latency.
 
 ### Design
 
-Hash `devLicense` (or `targetURL`) into N partition subjects:
+Hash the owner DID (or `targetURL`) into N partition subjects:
 
 ```
 dimo.signals.speed         (kept as today, for backwards compat)
-+ dimo.signals.p<N>.speed   (sharded form: <N> = hash(devLicense) % shards)
++ dimo.signals.p<N>.speed   (sharded form: <N> = hash(owner) % shards)
 ```
 
 DIS keeps publishing to the unsharded subject. A bridge inside this
 service (or a separate dispatcher) re-publishes to the partition subject
-based on the matched trigger's developer license. Each pod consumes only
+based on the matched trigger's owner. Each pod consumes only
 one (or a few) partition subjects.
 
 Result: the same pod always evaluates all fires for the same developer,
@@ -172,26 +172,26 @@ design.
 
 ### Trigger
 
-`vt_tokenexchange_cache_total{outcome="hit"}` cache hit
+`vt_access_cache_total{outcome="hit"}` cache hit
 rate drops below ~85% steady state, **and** autoscale-up events cause
-visible token-exchange-api gRPC RTT spikes for >2 minutes.
+visible org host `/authorize` latency spikes for >2 minutes.
 
-Each pod today maintains an independent 15-minute permission cache.
-Cold-fill on a new pod is N grpc calls; at autoscale-up with M new pods
+Each pod today maintains an independent permission cache (`GRANT_CACHE_TTL`,
+1m). Cold-fill on a new pod is N `/authorize` calls; at autoscale-up with M new pods
 it's M×N redundant calls.
 
 ### Design
 
 KV bucket `permissions` with key
-`<assetDID>:<devLicense>:<sortedPrivileges>` and value
-`{allowed: bool, expiresAt: time}`. TTL on the bucket is 15 minutes,
-matching the in-process cache TTL.
+`<owner>:<assetDID>:<sortedAbilities>` and value
+the org host's coverage answer. TTL on the bucket matches the in-process
+cache TTL (`GRANT_CACHE_TTL`).
 
 Read path:
 
 1. Check in-process cache → hit, return.
 2. Miss → check KV → hit, populate in-process, return.
-3. Miss both → gRPC to token-exchange-api, populate both.
+3. Miss both → `POST /authorize` at the org host, populate both.
 
 Write to KV via `Update` on observed revision so concurrent populators
 don't conflict.

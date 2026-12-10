@@ -10,6 +10,7 @@ import (
 	"github.com/DIMO-Network/model-garage/pkg/vss"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
+	"github.com/DIMO-Network/vt/internal/did"
 	"github.com/DIMO-Network/vt/internal/services/triggerevaluator"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 )
@@ -34,13 +35,13 @@ func (m *MetricListener) HandleEventPayload(ctx context.Context, payload []byte)
 }
 
 func (m *MetricListener) processSingleEvent(ctx context.Context, event vss.Event) error {
-	vehicleDID, err := cloudevent.DecodeERC721DID(event.Subject)
-	if err != nil {
-		return fmt.Errorf("failed to decode ERC721DID: %w", err)
+	vehicleDID := event.Subject
+	if !did.Valid(vehicleDID) {
+		return fmt.Errorf("event subject %q is not a DID", vehicleDID)
 	}
 	// Subscriber check before the marshal so events nobody subscribes to
 	// aren't serialized.
-	webhooks := m.webhookCache.GetWebhooks(vehicleDID.String(), triggersrepo.ServiceEvent, event.Data.Name)
+	webhooks := m.webhookCache.GetWebhooks(vehicleDID, triggersrepo.ServiceEvent, event.Data.Name)
 	if len(webhooks) == 0 {
 		return nil
 	}

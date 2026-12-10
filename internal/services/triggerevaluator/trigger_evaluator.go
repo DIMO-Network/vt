@@ -6,14 +6,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/model-garage/pkg/vss"
 	"github.com/DIMO-Network/server-garage/pkg/richerrors"
+	"github.com/DIMO-Network/vt/internal/access"
 	"github.com/DIMO-Network/vt/internal/celcondition"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/DIMO-Network/vt/internal/services/triggerstate"
 	"github.com/DIMO-Network/vt/internal/signals"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/cel-go/cel"
 	"github.com/rs/zerolog"
 )
@@ -21,7 +20,7 @@ import (
 // SignalEvaluationData is a struct that contains the data needed to evaluate a signal trigger.
 type SignalEvaluationData struct {
 	Signal     vss.Signal
-	VehicleDID cloudevent.ERC721DID
+	VehicleDID string
 	Def        signals.SignalDefinition
 	RawData    json.RawMessage
 }
@@ -29,7 +28,7 @@ type SignalEvaluationData struct {
 // EventEvaluationData is a struct that contains the data needed to evaluate an event trigger.
 type EventEvaluationData struct {
 	Event      vss.Event
-	VehicleDID cloudevent.ERC721DID
+	VehicleDID string
 	RawData    json.RawMessage
 }
 
@@ -40,34 +39,43 @@ type EventEvaluationData struct {
 // so evaluation never blocks on NATS - the cost is one redundant fire when
 // state is unavailable, which is acceptable given at-least-once delivery.
 type StateStore interface {
-	LastFire(ctx context.Context, triggerID string, vehicleDID cloudevent.ERC721DID) (triggerstate.Record, bool, error)
-	LastMetric(ctx context.Context, vehicleDID cloudevent.ERC721DID, metricName string) (triggerstate.MetricRecord, bool, error)
+	LastFire(ctx context.Context, triggerID string, vehicleDID string) (triggerstate.Record, bool, error)
+	LastMetric(ctx context.Context, vehicleDID string, metricName string) (triggerstate.MetricRecord, bool, error)
 }
 
 // TriggerEvaluator handles trigger condition evaluation and related logic
 type TriggerEvaluator struct {
-	tokenClient TokenExchangeClient
-	state       StateStore
+	access AccessChecker
+	state  StateStore
 }
 
 type TriggerEvaluationResult struct {
-	ShouldFire       bool
-	CoolDownNotMet   bool
+	ShouldFire     bool
+	CoolDownNotMet bool
+	// PermissionDenied: no grant gives the webhook's owner this data of the
+	// vehicle. The listener unsubscribes the vehicle.
 	PermissionDenied bool
-	ConditionNotMet  bool
+	// NotCovered: the owner holds a grant, but it does not cover this data
+	// point: its timestamp is outside the times the grant covers, or somebody
+	// else holds the vehicle exclusively for now. Nothing is sent and the
+	// subscription stays, since the grant may cover later data.
+	NotCovered      bool
+	ConditionNotMet bool
 }
 
-// TokenExchangeClient interface for permission checking
-type TokenExchangeClient interface {
-	HasVehiclePermissions(ctx context.Context, vehicleDID cloudevent.ERC721DID, developerLicense common.Address, permissions []string) (bool, error)
+// AccessChecker says whether owner may be sent vehicle's data timestamped at,
+// which takes every one of abilities. An error means there was no answer and
+// is never a denial.
+type AccessChecker interface {
+	Check(ctx context.Context, owner, vehicleDID string, abilities []string, at time.Time) (access.Decision, error)
 }
 
 // NewTriggerEvaluator creates a new TriggerEvaluator. State is required for
 // production wiring; tests can pass nil to exercise the zero-previous-value
 // path. The DB-backed previousValue / cooldown fallback was removed - all
 // state lives in NATS now (see internal/services/triggerstate).
-func NewTriggerEvaluator(t TokenExchangeClient) *TriggerEvaluator {
-	return &TriggerEvaluator{tokenClient: t}
+func NewTriggerEvaluator(a AccessChecker) *TriggerEvaluator {
+	return &TriggerEvaluator{access: a}
 }
 
 // WithStateStore returns a copy of the evaluator wired to a state store.
@@ -81,7 +89,7 @@ func (t *TriggerEvaluator) WithStateStore(s StateStore) *TriggerEvaluator {
 //
 // Order matters under load. The CEL condition is pure CPU and short-circuits
 // the overwhelmingly common case - a threshold that is almost never true -
-// before we spend any NATS-KV round trip or the token-exchange call. So we run
+// before we spend any NATS-KV round trip or the org host call. So we run
 // CEL first and only pay for the permission check and the cooldown KV read once
 // the condition actually matches. The fire decision is unchanged: it still
 // requires condition AND permission AND cooldown; only the short-circuit order
@@ -117,8 +125,10 @@ func (t *TriggerEvaluator) EvaluateSignalTrigger(ctx context.Context, trigger *m
 		}, nil
 	}
 
-	// Condition matched: now it's worth the permission check.
-	hasPerm, err := t.tokenClient.HasVehiclePermissions(ctx, signal.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signal.Def.Permissions)
+	// Condition matched: now it's worth the permission check. The owner must
+	// be allowed this reading, so the check is against the reading's own
+	// timestamp, not the time it arrived.
+	decision, err := t.access.Check(ctx, trigger.OwnerDid, signal.VehicleDID, signal.Def.Permissions, signal.Signal.Data.Timestamp)
 	if err != nil {
 		return nil, richerrors.Error{
 			Code:        http.StatusInternalServerError,
@@ -126,11 +136,8 @@ func (t *TriggerEvaluator) EvaluateSignalTrigger(ctx context.Context, trigger *m
 			ExternalMsg: "failed to check permissions for signal trigger",
 		}
 	}
-	if !hasPerm {
-		return &TriggerEvaluationResult{
-			ShouldFire:       false,
-			PermissionDenied: true,
-		}, nil
+	if res := refusal(decision); res != nil {
+		return res, nil
 	}
 
 	// ...and the cooldown KV read.
@@ -191,7 +198,7 @@ func (t *TriggerEvaluator) EvaluateEventTrigger(ctx context.Context, trigger *mo
 		}, nil
 	}
 
-	hasPerm, err := t.tokenClient.HasVehiclePermissions(ctx, ev.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signals.DefaultPermissions)
+	decision, err := t.access.Check(ctx, trigger.OwnerDid, ev.VehicleDID, signals.DefaultPermissions, ev.Event.Data.Timestamp)
 	if err != nil {
 		return nil, richerrors.Error{
 			Code:        http.StatusInternalServerError,
@@ -199,11 +206,8 @@ func (t *TriggerEvaluator) EvaluateEventTrigger(ctx context.Context, trigger *mo
 			ExternalMsg: "failed to check permissions for event trigger",
 		}
 	}
-	if !hasPerm {
-		return &TriggerEvaluationResult{
-			ShouldFire:       false,
-			PermissionDenied: true,
-		}, nil
+	if res := refusal(decision); res != nil {
+		return res, nil
 	}
 
 	if !haveLastFire {
@@ -229,6 +233,19 @@ func (t *TriggerEvaluator) EvaluateEventTrigger(ctx context.Context, trigger *mo
 	}, nil
 }
 
+// refusal turns an access decision into the result that stops an evaluation,
+// or nil when the owner may be sent the data.
+func refusal(d access.Decision) *TriggerEvaluationResult {
+	switch d {
+	case access.Allowed:
+		return nil
+	case access.Outside:
+		return &TriggerEvaluationResult{NotCovered: true}
+	default:
+		return &TriggerEvaluationResult{PermissionDenied: true}
+	}
+}
+
 // checkCooldown checks if the cooldown period has passed since the last trigger.
 func (e *TriggerEvaluator) checkCooldown(t *models.Trigger, lastTriggeredAt time.Time) (bool, error) {
 	if lastTriggeredAt.IsZero() {
@@ -241,7 +258,7 @@ func (e *TriggerEvaluator) checkCooldown(t *models.Trigger, lastTriggeredAt time
 // lookupLastFireTime returns the last fire timestamp from the trigger_state
 // KV bucket. Errors and misses both return zero time so evaluation proceeds
 // (matching first-time behavior).
-func (t *TriggerEvaluator) lookupLastFireTime(ctx context.Context, triggerID string, vehicleDID cloudevent.ERC721DID) time.Time {
+func (t *TriggerEvaluator) lookupLastFireTime(ctx context.Context, triggerID string, vehicleDID string) time.Time {
 	if t.state == nil {
 		return time.Time{}
 	}
@@ -257,7 +274,7 @@ func (t *TriggerEvaluator) lookupLastFireTime(ctx context.Context, triggerID str
 // transition CEL conditions like `valueNumber != previousValue`. Errors and
 // misses return a zero-valued Signal; decode errors bump a metric so silent
 // corruption is observable.
-func (t *TriggerEvaluator) lookupPreviousSignal(ctx context.Context, vehicleDID cloudevent.ERC721DID, metricName string) vss.Signal {
+func (t *TriggerEvaluator) lookupPreviousSignal(ctx context.Context, vehicleDID string, metricName string) vss.Signal {
 	if t.state == nil {
 		return vss.Signal{}
 	}
@@ -278,7 +295,7 @@ func (t *TriggerEvaluator) lookupPreviousSignal(ctx context.Context, vehicleDID 
 // lookupPreviousEvent returns both the cooldown timestamp and the snapshot of
 // the most recent fire of this trigger on this vehicle in one KV round-trip.
 // Errors and misses return zero values; decode errors bump a metric.
-func (t *TriggerEvaluator) lookupPreviousEvent(ctx context.Context, triggerID string, vehicleDID cloudevent.ERC721DID) (time.Time, vss.Event) {
+func (t *TriggerEvaluator) lookupPreviousEvent(ctx context.Context, triggerID string, vehicleDID string) (time.Time, vss.Event) {
 	if t.state == nil {
 		return time.Time{}, vss.Event{}
 	}

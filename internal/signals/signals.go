@@ -5,6 +5,7 @@ package signals
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -28,10 +29,23 @@ func init() {
 var loadLock sync.RWMutex
 var signalDefs []SignalDefinition
 var signalMap map[string]SignalDefinition
+
+// Abilities a webhook's owner needs over a vehicle to be sent its data. They
+// are the org host's names for what a grant gives.
+const (
+	AbilityTelemetryRead       = "telemetry:read"
+	AbilityLocationPrecise     = "location:precise"
+	AbilityLocationApproximate = "location:approximate"
+)
+
+// privilegeMap turns the privilege a signal is defined under into the
+// ability that reads it. It is dq's mapping, so a webhook delivers a signal
+// to exactly those who could query it.
 var privilegeMap = map[string]string{
-	"VEHICLE_NON_LOCATION_DATA":    "privilege:GetNonLocationHistory",
-	"VEHICLE_ALL_TIME_LOCATION":    "privilege:GetLocationHistory",
-	"VEHICLE_APPROXIMATE_LOCATION": "privilege:GetApproximateLocation",
+	"VEHICLE_NON_LOCATION_DATA":    AbilityTelemetryRead,
+	"VEHICLE_CURRENT_LOCATION":     AbilityLocationPrecise,
+	"VEHICLE_ALL_TIME_LOCATION":    AbilityLocationPrecise,
+	"VEHICLE_APPROXIMATE_LOCATION": AbilityLocationApproximate,
 }
 
 // VSSPrefix is the schema prefix for VSS signals. When service is "signals",
@@ -44,10 +58,12 @@ func BareSignalName(metricName string) string {
 	return strings.TrimPrefix(metricName, VSSPrefix)
 }
 
-// DefaultPermissions is used for unknown signals (and events) when no schema definition exists.
+// DefaultPermissions is what an event takes, and a signal with no schema
+// definition: nothing says whether either carries location, so both need
+// telemetry and precise location, as they do in dq.
 var DefaultPermissions = []string{
-	"privilege:GetNonLocationHistory",
-	"privilege:GetLocationHistory",
+	AbilityTelemetryRead,
+	AbilityLocationPrecise,
 }
 
 // DefaultDefinition returns a signal definition for an unknown signal name, e.g. when the signal
@@ -55,7 +71,7 @@ var DefaultPermissions = []string{
 func DefaultDefinition(name, valueType string) SignalDefinition {
 	return SignalDefinition{
 		Name:        name,
-		ValueType:  valueType,
+		ValueType:   valueType,
 		Permissions: DefaultPermissions,
 	}
 }
@@ -70,7 +86,8 @@ type SignalDefinition struct {
 	Unit string `json:"unit"`
 	// ValueType is the data type for the value field e.g. "float64" or "string"
 	ValueType string `json:"valueType"`
-	// Permissions is the permission required to access the signal.
+	// Permissions is the abilities a webhook's owner needs over a vehicle to
+	// be sent the signal.
 	Permissions []string `json:"permissions"`
 }
 
@@ -131,7 +148,16 @@ func loadSignalDefs() error {
 			Description: signal.Desc,
 		}
 		for _, privilege := range signal.Privileges {
-			def.Permissions = append(def.Permissions, privilegeMap[privilege])
+			ability, ok := privilegeMap[privilege]
+			if !ok {
+				return fmt.Errorf("signal %s needs privilege %s, which maps to no ability", signal.JSONName, privilege)
+			}
+			if !slices.Contains(def.Permissions, ability) {
+				def.Permissions = append(def.Permissions, ability)
+			}
+		}
+		if len(def.Permissions) == 0 {
+			def.Permissions = DefaultPermissions
 		}
 		signalDefs = append(signalDefs, def)
 		signalMap[signal.JSONName] = def

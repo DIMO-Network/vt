@@ -28,7 +28,7 @@ func TestWebhookCache_InvalidateVehicleTrigger_RaceWithGetWebhooks(t *testing.T)
 		readers    = 8
 	)
 
-	asset := randAssetDID(t).String()
+	asset := randAssetDID(t)
 	key := webhookKey(triggersrepo.ServiceSignal, "vss.speed")
 
 	build := func() map[string]map[string][]*Webhook {

@@ -4,16 +4,14 @@ package webhookcache
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
-	"math/big"
 	"testing"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/model-garage/pkg/vss"
 	"github.com/DIMO-Network/vt/internal/config"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -36,15 +34,15 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 
 		subs := []*models.VehicleSubscription{
 			{
-				AssetDid:  assetDid1.String(),
+				AssetDid:  assetDid1,
 				TriggerID: "trigger-1",
 			},
 			{
-				AssetDid:  assetDid2.String(),
+				AssetDid:  assetDid2,
 				TriggerID: "trigger-1",
 			},
 			{
-				AssetDid:  assetDid1.String(),
+				AssetDid:  assetDid1,
 				TriggerID: "trigger-2",
 			},
 		}
@@ -88,19 +86,19 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		require.NoError(t, err)
 
 		// Check that cache was populated correctly
-		webhooks := cache.GetWebhooks(assetDid1.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid1, triggersrepo.ServiceSignal, "vss.speed")
 		require.Len(t, webhooks, 1)
 		assert.Equal(t, "trigger-1", webhooks[0].Trigger.ID)
 
-		webhooks = cache.GetWebhooks(assetDid2.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks = cache.GetWebhooks(assetDid2, triggersrepo.ServiceSignal, "vss.speed")
 		require.Len(t, webhooks, 1)
 		assert.Equal(t, "trigger-1", webhooks[0].Trigger.ID)
 
-		webhooks = cache.GetWebhooks(assetDid1.String(), triggersrepo.ServiceSignal, vss.FieldPowertrainTransmissionTravelledDistance)
+		webhooks = cache.GetWebhooks(assetDid1, triggersrepo.ServiceSignal, vss.FieldPowertrainTransmissionTravelledDistance)
 		require.Len(t, webhooks, 1)
 		assert.Equal(t, "trigger-2", webhooks[0].Trigger.ID)
 
-		webhooks = cache.GetWebhooks(assetDid2.String(), triggersrepo.ServiceSignal, vss.FieldPowertrainTransmissionTravelledDistance)
+		webhooks = cache.GetWebhooks(assetDid2, triggersrepo.ServiceSignal, vss.FieldPowertrainTransmissionTravelledDistance)
 		require.Nil(t, webhooks)
 	})
 
@@ -125,7 +123,7 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		require.NoError(t, err)
 
 		// Cache should be empty
-		webhooks := cache.GetWebhooks(randAssetDID(t).String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(randAssetDID(t), triggersrepo.ServiceSignal, "vss.speed")
 		assert.Nil(t, webhooks)
 	})
 
@@ -162,7 +160,7 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		assetDid := randAssetDID(t)
 		subs := []*models.VehicleSubscription{
 			{
-				AssetDid:  assetDid.String(),
+				AssetDid:  assetDid,
 				TriggerID: "trigger-1",
 			},
 		}
@@ -185,7 +183,7 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		require.NoError(t, err)
 
 		// Cache should be empty since trigger couldn't be loaded
-		webhooks := cache.GetWebhooks(assetDid.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid, triggersrepo.ServiceSignal, "vss.speed")
 		assert.Nil(t, webhooks)
 	})
 
@@ -200,7 +198,7 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		assetDid := randAssetDID(t)
 		subs := []*models.VehicleSubscription{
 			{
-				AssetDid:  assetDid.String(),
+				AssetDid:  assetDid,
 				TriggerID: "trigger-1",
 			},
 		}
@@ -230,7 +228,7 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		require.NoError(t, err)
 
 		// Cache should be empty since trigger is disabled
-		webhooks := cache.GetWebhooks(assetDid.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid, triggersrepo.ServiceSignal, "vss.speed")
 		assert.Nil(t, webhooks)
 	})
 
@@ -245,11 +243,11 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		assetDid := randAssetDID(t)
 		subs := []*models.VehicleSubscription{
 			{
-				AssetDid:  assetDid.String(),
+				AssetDid:  assetDid,
 				TriggerID: "trigger-1",
 			},
 			{
-				AssetDid:  assetDid.String(),
+				AssetDid:  assetDid,
 				TriggerID: "trigger-2",
 			},
 		}
@@ -292,7 +290,7 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		require.NoError(t, err)
 
 		// Should have both triggers for the same metric
-		webhooks := cache.GetWebhooks(assetDid.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid, triggersrepo.ServiceSignal, "vss.speed")
 		require.Len(t, webhooks, 2)
 
 		triggerIDs := []string{webhooks[0].Trigger.ID, webhooks[1].Trigger.ID}
@@ -314,11 +312,11 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		// Multiple subscriptions for same trigger
 		subs := []*models.VehicleSubscription{
 			{
-				AssetDid:  assetDid1.String(),
+				AssetDid:  assetDid1,
 				TriggerID: "trigger-1",
 			},
 			{
-				AssetDid:  assetDid2.String(),
+				AssetDid:  assetDid2,
 				TriggerID: "trigger-1",
 			},
 		}
@@ -348,8 +346,8 @@ func TestWebhookCache_PopulateCache(t *testing.T) {
 		// Verify
 		require.NoError(t, err)
 
-		webhooks1 := cache.GetWebhooks(assetDid1.String(), triggersrepo.ServiceSignal, "vss.speed")
-		webhooks2 := cache.GetWebhooks(assetDid2.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks1 := cache.GetWebhooks(assetDid1, triggersrepo.ServiceSignal, "vss.speed")
+		webhooks2 := cache.GetWebhooks(assetDid2, triggersrepo.ServiceSignal, "vss.speed")
 
 		require.Len(t, webhooks1, 1)
 		require.Len(t, webhooks2, 1)
@@ -380,7 +378,7 @@ func TestWebhookCache_GetWebhooks(t *testing.T) {
 
 		assetDid := randAssetDID(t)
 		testData := map[string]map[string][]*Webhook{
-			assetDid.String(): {
+			assetDid: {
 				webhookKey(triggersrepo.ServiceSignal, "vss.speed"): []*Webhook{
 					{
 						Trigger: trigger,
@@ -393,7 +391,7 @@ func TestWebhookCache_GetWebhooks(t *testing.T) {
 		cache.Update(testData)
 
 		// Test
-		webhooks := cache.GetWebhooks(assetDid.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid, triggersrepo.ServiceSignal, "vss.speed")
 
 		// Verify
 		require.Len(t, webhooks, 1)
@@ -408,7 +406,7 @@ func TestWebhookCache_GetWebhooks(t *testing.T) {
 		cache := NewWebhookCache(mockRepo, &config.Settings{})
 
 		// Test with empty cache
-		webhooks := cache.GetWebhooks(randAssetDID(t).String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(randAssetDID(t), triggersrepo.ServiceSignal, "vss.speed")
 
 		// Verify
 		assert.Nil(t, webhooks)
@@ -432,7 +430,7 @@ func TestWebhookCache_GetWebhooks(t *testing.T) {
 
 		assetDid := randAssetDID(t)
 		testData := map[string]map[string][]*Webhook{
-			assetDid.String(): {
+			assetDid: {
 				vss.FieldPowertrainTransmissionTravelledDistance: []*Webhook{
 					{
 						Trigger: trigger,
@@ -445,7 +443,7 @@ func TestWebhookCache_GetWebhooks(t *testing.T) {
 		cache.Update(testData)
 
 		// Test with different metric
-		webhooks := cache.GetWebhooks(assetDid.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid, triggersrepo.ServiceSignal, "vss.speed")
 
 		// Verify
 		assert.Nil(t, webhooks)
@@ -477,7 +475,7 @@ func TestWebhookCache_GetWebhooks(t *testing.T) {
 
 		assetDid := randAssetDID(t)
 		testData := map[string]map[string][]*Webhook{
-			assetDid.String(): {
+			assetDid: {
 				webhookKey(triggersrepo.ServiceSignal, "vss.speed"): []*Webhook{
 					{
 						Trigger: trigger1,
@@ -494,7 +492,7 @@ func TestWebhookCache_GetWebhooks(t *testing.T) {
 		cache.Update(testData)
 
 		// Test
-		webhooks := cache.GetWebhooks(assetDid.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid, triggersrepo.ServiceSignal, "vss.speed")
 
 		// Verify
 		require.Len(t, webhooks, 2)
@@ -525,7 +523,7 @@ func TestWebhookCache_Update(t *testing.T) {
 
 		assetDid1 := randAssetDID(t)
 		initialData := map[string]map[string][]*Webhook{
-			assetDid1.String(): {
+			assetDid1: {
 				webhookKey(triggersrepo.ServiceSignal, "vss.speed"): []*Webhook{
 					{
 						Trigger: trigger1,
@@ -538,7 +536,7 @@ func TestWebhookCache_Update(t *testing.T) {
 		cache.Update(initialData)
 
 		// Verify initial state
-		webhooks := cache.GetWebhooks(assetDid1.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid1, triggersrepo.ServiceSignal, "vss.speed")
 		require.Len(t, webhooks, 1)
 		assert.Equal(t, "trigger-1", webhooks[0].Trigger.ID)
 
@@ -553,7 +551,7 @@ func TestWebhookCache_Update(t *testing.T) {
 
 		assetDid2 := randAssetDID(t)
 		newData := map[string]map[string][]*Webhook{
-			assetDid2.String(): {
+			assetDid2: {
 				webhookKey(triggersrepo.ServiceSignal, vss.FieldPowertrainTransmissionTravelledDistance): []*Webhook{
 					{
 						Trigger: trigger2,
@@ -566,10 +564,10 @@ func TestWebhookCache_Update(t *testing.T) {
 		cache.Update(newData)
 
 		// Verify old data is gone and new data is present
-		webhooks = cache.GetWebhooks(assetDid1.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks = cache.GetWebhooks(assetDid1, triggersrepo.ServiceSignal, "vss.speed")
 		assert.Nil(t, webhooks)
 
-		webhooks = cache.GetWebhooks(assetDid2.String(), triggersrepo.ServiceSignal, vss.FieldPowertrainTransmissionTravelledDistance)
+		webhooks = cache.GetWebhooks(assetDid2, triggersrepo.ServiceSignal, vss.FieldPowertrainTransmissionTravelledDistance)
 		require.Len(t, webhooks, 1)
 		assert.Equal(t, "trigger-2", webhooks[0].Trigger.ID)
 	})
@@ -592,7 +590,7 @@ func TestWebhookCache_Update(t *testing.T) {
 
 		assetDid := randAssetDID(t)
 		initialData := map[string]map[string][]*Webhook{
-			assetDid.String(): {
+			assetDid: {
 				webhookKey(triggersrepo.ServiceSignal, "vss.speed"): []*Webhook{
 					{
 						Trigger: trigger,
@@ -608,20 +606,16 @@ func TestWebhookCache_Update(t *testing.T) {
 		cache.Update(map[string]map[string][]*Webhook{})
 
 		// Verify cache is now empty
-		webhooks := cache.GetWebhooks(assetDid.String(), triggersrepo.ServiceSignal, "vss.speed")
+		webhooks := cache.GetWebhooks(assetDid, triggersrepo.ServiceSignal, "vss.speed")
 		assert.Nil(t, webhooks)
 	})
 }
 
-func randAssetDID(t *testing.T) cloudevent.ERC721DID {
+func randAssetDID(t *testing.T) string {
 	tokenID := make([]byte, 32)
 	_, err := rand.Read(tokenID)
 	if err != nil {
 		t.Fatalf("couldn't create a test token ID: %v", err)
 	}
-	return cloudevent.ERC721DID{
-		ChainID:         137,
-		ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-		TokenID:         new(big.Int).SetBytes(tokenID),
-	}
+	return "did:dimo:" + hex.EncodeToString(tokenID)
 }

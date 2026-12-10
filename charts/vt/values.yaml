@@ -35,15 +35,23 @@ env:
   DB_MAX_OPEN_CONNECTIONS: '10'
   DB_MAX_IDLE_CONNECTIONS: '3'
   SERVICE_NAME: vt
-  JWK_KEY_SET_URL: https://auth.dev.dimo.zone/keys
-  IDENTITY_API_URL: https://identity-api.dev.dimo.zone/query
-  VEHICLE_NFT_ADDRESS: '0x45fbCD3ef7361d156e8b16F5538AE36DEdf61Da8'
-  DIMO_REGISTRY_CHAIN_ID: 80002
+  # Callers present a dauth identity token (DPoP) signed in for PUBLIC_URL,
+  # which dauth must list in SIGNIN_ALLOWED_AUDIENCES.
+  PUBLIC_URL: https://vt.dev.dimo.zone
+  IDENTITY_ISSUER: https://dauth.dev.dimo.zone/signin
+  IDENTITY_JWKS_URL: https://dauth.dev.dimo.zone/signin/keys
+  # The org host says what a webhook's owner may read of a vehicle. vt asks it
+  # as VT_DID, which the host must list in ISSUER_DIDS, signing in at dauth
+  # with the key at VT_KEY_FILE (see identity below).
+  ORG_HOST_URL: https://org-host.dev.dimo.zone
+  DAUTH_URL: https://dauth.dev.dimo.zone
+  VT_DID: did:dimo:REPLACE_WITH_VT_DID
+  VT_KEY_FILE: /etc/vt/identity/key.pem
   MAX_WEBHOOK_FAILURE_COUNT: 5
   MAX_IN_FLIGHT: 50
   CACHE_DEBOUNCE_TIME: 5s
-  TOKEN_EXCHANGE_CACHE_EXPIRATION: 15m
-  TOKEN_EXCHANGE_CACHE_CLEANUP_INTERVAL: 5m
+  GRANT_CACHE_TTL: 1m
+  REFUSAL_CACHE_TTL: 10s
   NATS_MODE: 'off'
   NATS_URL: nats://nats-dev.dimo-platform.svc.cluster.local:4222
   NATS_NAME: vt
@@ -73,6 +81,11 @@ nats:
   credsEnabled: false
   credsSecretKey: dev/vt/nats/creds
   credsMountPath: /etc/nats
+# The P-256 key of VT_DID's #signing method, PEM, pulled from AWS Secrets
+# Manager and mounted where VT_KEY_FILE points.
+identity:
+  keySecretKey: dev/vt/identity/key
+  keyMountPath: /etc/vt/identity
 backup:
   enabled: false
   schedule: 0 6 * * *

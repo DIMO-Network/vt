@@ -7,31 +7,47 @@ import (
 	"time"
 
 	"github.com/DIMO-Network/shared/pkg/db"
-	"github.com/ethereum/go-ethereum/common"
 )
 
 // Settings contains the application config
 type Settings struct {
-	Port                              int            `env:"PORT"`
-	MonPort                           int            `env:"MON_PORT"`
-	EnablePprof                       bool           `env:"ENABLE_PPROF"`
-	LogLevel                          string         `env:"LOG_LEVEL"`
-	ServiceName                       string         `env:"SERVICE_NAME"`
-	JWKKeySetURL                      string         `env:"JWK_KEY_SET_URL"`
-	IdentityAPIURL                    string         `env:"IDENTITY_API_URL"`
-	TokenExchangeGRPCAddr             string         `env:"TOKEN_EXCHANGE_GRPC_ADDR"`
-	TokenExchangeCacheExpiration      time.Duration  `env:"TOKEN_EXCHANGE_CACHE_EXPIRATION"`
-	TokenExchangeCacheCleanupInterval time.Duration  `env:"TOKEN_EXCHANGE_CACHE_CLEANUP_INTERVAL"`
-	// TokenExchangeNegativeCacheTTL is how long a transport/unavailable error
-	// from token-exchange is remembered so a token-exchange outage doesn't
-	// turn into a per-eval gRPC stampede (amplified by JetStream redelivery).
-	// Deliberately short - a definitive deny is cached separately at the full
-	// expiration; this only dampens retries against a *broken* dependency.
-	// Zero disables negative caching. Never caches context cancellation.
-	TokenExchangeNegativeCacheTTL time.Duration `env:"TOKEN_EXCHANGE_NEGATIVE_CACHE_TTL" envDefault:"3s"`
-	VehicleNFTAddress                 common.Address `env:"VEHICLE_NFT_ADDRESS"`
-	DIMORegistryChainID               uint64         `env:"DIMO_REGISTRY_CHAIN_ID"`
-	MaxWebhookFailureCount            uint           `env:"MAX_WEBHOOK_FAILURE_COUNT"`
+	Port        int    `env:"PORT"`
+	MonPort     int    `env:"MON_PORT"`
+	EnablePprof bool   `env:"ENABLE_PPROF"`
+	LogLevel    string `env:"LOG_LEVEL"`
+	ServiceName string `env:"SERVICE_NAME"`
+
+	// PublicURL is the URL callers reach this API at, such as
+	// https://vt.example.com. An identity token must name it as its audience,
+	// and a caller's DPoP proof names it followed by the request path.
+	PublicURL string `env:"PUBLIC_URL"`
+	// IdentityIssuer is the iss of the identity tokens the API accepts:
+	// dauth's sign-in issuer, <dauth>/signin. IdentityJWKSURL is where that
+	// issuer publishes its keys, <dauth>/signin/keys.
+	IdentityIssuer  string `env:"IDENTITY_ISSUER"`
+	IdentityJWKSURL string `env:"IDENTITY_JWKS_URL"`
+
+	// OrgHostURL is the org host that says what a webhook's owner may read of
+	// a vehicle, and DauthURL the dauth vt signs in at to ask it. DID is vt's
+	// own DID, which the org host must list among its issuers, and KeyFile
+	// holds the PEM P-256 key of that DID's #signing method.
+	OrgHostURL string `env:"ORG_HOST_URL"`
+	DauthURL   string `env:"DAUTH_URL"`
+	DID        string `env:"VT_DID"`
+	KeyFile    string `env:"VT_KEY_FILE"`
+	// GrantCacheTTL is how long the org host's answer is reused for one
+	// (owner, vehicle, abilities): the bound on how late a revocation stops
+	// deliveries. RefusalCacheTTL is the same for a refusal.
+	GrantCacheTTL   time.Duration `env:"GRANT_CACHE_TTL" envDefault:"1m"`
+	RefusalCacheTTL time.Duration `env:"REFUSAL_CACHE_TTL" envDefault:"10s"`
+	// AuthorizeErrorCacheTTL is how long a failure to get an answer from the
+	// org host is replayed without asking again, so an outage is not met with
+	// a request per evaluation (amplified by JetStream redelivery). It is
+	// replayed as a failure, never as a refusal. Negative disables it. A
+	// cancelled request is never remembered.
+	AuthorizeErrorCacheTTL time.Duration `env:"AUTHORIZE_ERROR_CACHE_TTL" envDefault:"3s"`
+
+	MaxWebhookFailureCount uint `env:"MAX_WEBHOOK_FAILURE_COUNT"`
 	// MaxInFlight is the maximum number of messages to process concurrently per consumer
 	MaxInFlight int `env:"MAX_IN_FLIGHT" envDefault:"50"`
 
@@ -58,7 +74,7 @@ type Settings struct {
 	// internal network or the cloud metadata endpoint.
 	WebhookAllowPrivateTargets bool `env:"WEBHOOK_ALLOW_PRIVATE_TARGETS"`
 
-	NATS       NATSSettings       `envPrefix:"NATS_"`
+	NATS NATSSettings `envPrefix:"NATS_"`
 	// Env prefix kept as NATS_DISPATCHER_*, NATS_AUDIT_*, CACHE_* so the
 	// regroup is a pure code-organisation change and prod env files don't
 	// have to move. The semantics live with the subsystem; the namespace
@@ -139,15 +155,15 @@ type NATSSettings struct {
 	CredsFile string `env:"CREDS_FILE"`
 	Name      string `env:"NAME" envDefault:"vt"`
 
-	SignalsStream     string `env:"SIGNALS_STREAM" envDefault:"DIMO_SIGNALS"`
-	EventsStream      string `env:"EVENTS_STREAM" envDefault:"DIMO_EVENTS"`
-	AuditStream       string `env:"AUDIT_STREAM" envDefault:"DIMO_TRIGGER_AUDIT"`
-	DLQStream         string `env:"DLQ_STREAM" envDefault:"DIMO_TRIGGER_DLQ"`
-	ConfigAuditStream string `env:"CONFIG_AUDIT_STREAM" envDefault:"DIMO_CONFIG_AUDIT"`
-	SignalsSubject    string `env:"SIGNALS_SUBJECT" envDefault:"dimo.signals.>"`
-	EventsSubject     string `env:"EVENTS_SUBJECT" envDefault:"dimo.events.>"`
-	AuditSubject      string `env:"AUDIT_SUBJECT" envDefault:"dimo.trigger.fired.>"`
-	DLQSubject        string `env:"DLQ_SUBJECT" envDefault:"dimo.dlq.>"`
+	SignalsStream      string `env:"SIGNALS_STREAM" envDefault:"DIMO_SIGNALS"`
+	EventsStream       string `env:"EVENTS_STREAM" envDefault:"DIMO_EVENTS"`
+	AuditStream        string `env:"AUDIT_STREAM" envDefault:"DIMO_TRIGGER_AUDIT"`
+	DLQStream          string `env:"DLQ_STREAM" envDefault:"DIMO_TRIGGER_DLQ"`
+	ConfigAuditStream  string `env:"CONFIG_AUDIT_STREAM" envDefault:"DIMO_CONFIG_AUDIT"`
+	SignalsSubject     string `env:"SIGNALS_SUBJECT" envDefault:"dimo.signals.>"`
+	EventsSubject      string `env:"EVENTS_SUBJECT" envDefault:"dimo.events.>"`
+	AuditSubject       string `env:"AUDIT_SUBJECT" envDefault:"dimo.trigger.fired.>"`
+	DLQSubject         string `env:"DLQ_SUBJECT" envDefault:"dimo.dlq.>"`
 	ConfigAuditSubject string `env:"CONFIG_AUDIT_SUBJECT" envDefault:"dimo.config.changed.>"`
 
 	SignalsDurable string `env:"SIGNALS_DURABLE" envDefault:"triggers-signals"`
@@ -164,21 +180,21 @@ type NATSSettings struct {
 	// that creates the durable.
 	DeliverPolicy string `env:"DELIVER_POLICY" envDefault:"new"`
 
-	StreamReplicas         int           `env:"STREAM_REPLICAS" envDefault:"1"`
-	SignalsMaxAge          time.Duration `env:"SIGNALS_MAX_AGE" envDefault:"24h"`
-	EventsMaxAge           time.Duration `env:"EVENTS_MAX_AGE" envDefault:"24h"`
-	AuditMaxAge            time.Duration `env:"AUDIT_MAX_AGE" envDefault:"2160h"`        // 90d
-	DLQMaxAge              time.Duration `env:"DLQ_MAX_AGE" envDefault:"168h"`           // 7d
-	ConfigAuditMaxAge      time.Duration `env:"CONFIG_AUDIT_MAX_AGE" envDefault:"2160h"` // 90d
+	StreamReplicas    int           `env:"STREAM_REPLICAS" envDefault:"1"`
+	SignalsMaxAge     time.Duration `env:"SIGNALS_MAX_AGE" envDefault:"24h"`
+	EventsMaxAge      time.Duration `env:"EVENTS_MAX_AGE" envDefault:"24h"`
+	AuditMaxAge       time.Duration `env:"AUDIT_MAX_AGE" envDefault:"2160h"`        // 90d
+	DLQMaxAge         time.Duration `env:"DLQ_MAX_AGE" envDefault:"168h"`           // 7d
+	ConfigAuditMaxAge time.Duration `env:"CONFIG_AUDIT_MAX_AGE" envDefault:"2160h"` // 90d
 	// Per-stream hard storage caps. 0 = unlimited (rely on MaxAge). Pair
 	// with Discard:DiscardOld so the oldest data is evicted when the cap
 	// is hit. Defaults sized for the prod load envelope; raise per
 	// SCALING.md sizing math if disk usage tells you to.
-	SignalsMaxBytes     int64 `env:"SIGNALS_MAX_BYTES" envDefault:"107374182400"`     // 100 GiB
-	EventsMaxBytes      int64 `env:"EVENTS_MAX_BYTES" envDefault:"10737418240"`       // 10 GiB
-	AuditMaxBytes       int64 `env:"AUDIT_MAX_BYTES" envDefault:"107374182400"`       // 100 GiB
-	DLQMaxBytes         int64 `env:"DLQ_MAX_BYTES" envDefault:"10737418240"`          // 10 GiB
-	ConfigAuditMaxBytes int64 `env:"CONFIG_AUDIT_MAX_BYTES" envDefault:"1073741824"` // 1 GiB
+	SignalsMaxBytes        int64         `env:"SIGNALS_MAX_BYTES" envDefault:"107374182400"`    // 100 GiB
+	EventsMaxBytes         int64         `env:"EVENTS_MAX_BYTES" envDefault:"10737418240"`      // 10 GiB
+	AuditMaxBytes          int64         `env:"AUDIT_MAX_BYTES" envDefault:"107374182400"`      // 100 GiB
+	DLQMaxBytes            int64         `env:"DLQ_MAX_BYTES" envDefault:"10737418240"`         // 10 GiB
+	ConfigAuditMaxBytes    int64         `env:"CONFIG_AUDIT_MAX_BYTES" envDefault:"1073741824"` // 1 GiB
 	FetchBatch             int           `env:"FETCH_BATCH" envDefault:"100"`
 	AckWait                time.Duration `env:"ACK_WAIT" envDefault:"45s"`
 	MaxDeliver             int           `env:"MAX_DELIVER" envDefault:"5"`
@@ -239,14 +255,18 @@ func (s Settings) Validate() error {
 	if s.Port < 1 {
 		errs = append(errs, fmt.Sprintf("PORT=%d must be >= 1", s.Port))
 	}
-	if strings.TrimSpace(s.JWKKeySetURL) == "" {
-		errs = append(errs, "JWK_KEY_SET_URL is required")
-	}
-	if strings.TrimSpace(s.IdentityAPIURL) == "" {
-		errs = append(errs, "IDENTITY_API_URL is required")
-	}
-	if strings.TrimSpace(s.TokenExchangeGRPCAddr) == "" {
-		errs = append(errs, "TOKEN_EXCHANGE_GRPC_ADDR is required")
+	for _, required := range []struct{ name, value string }{
+		{"PUBLIC_URL", s.PublicURL},
+		{"IDENTITY_ISSUER", s.IdentityIssuer},
+		{"IDENTITY_JWKS_URL", s.IdentityJWKSURL},
+		{"ORG_HOST_URL", s.OrgHostURL},
+		{"DAUTH_URL", s.DauthURL},
+		{"VT_DID", s.DID},
+		{"VT_KEY_FILE", s.KeyFile},
+	} {
+		if strings.TrimSpace(required.value) == "" {
+			errs = append(errs, required.name+" is required")
+		}
 	}
 
 	if s.MaxAllowedCooldownPeriod < 1 {

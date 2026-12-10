@@ -7,14 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DIMO-Network/vt/internal/access"
 	"github.com/DIMO-Network/vt/internal/services/secrets"
 
 	"github.com/DIMO-Network/server-garage/pkg/fibercommon"
 	"github.com/DIMO-Network/shared/pkg/db"
 	_ "github.com/DIMO-Network/vt/docs" // Import Swagger docs
 	"github.com/DIMO-Network/vt/internal/auth"
-	"github.com/DIMO-Network/vt/internal/clients/identity"
-	"github.com/DIMO-Network/vt/internal/clients/tokenexchange"
 	"github.com/DIMO-Network/vt/internal/config"
 	"github.com/DIMO-Network/vt/internal/controllers/metriclistener"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
@@ -60,11 +59,22 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 	store := db.NewDbConnectionFromSettings(ctx, &settings.DB, true)
 	store.WaitForDB(logger)
 
-	tokenExchangeAPI, err := tokenexchange.New(settings)
+	// What a webhook's owner may read of a vehicle is the org host's to say.
+	// vt asks it as its own DID; nothing is sent until the first check.
+	orgHost, err := access.NewOrgHost(access.OrgHostConfig{
+		OrgHostURL: settings.OrgHostURL,
+		DauthURL:   settings.DauthURL,
+		DID:        settings.DID,
+		KeyFile:    settings.KeyFile,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to create token exchange API: %w", err)
+		return nil, fmt.Errorf("failed to set up authorization: %w", err)
 	}
-	tokenExchangeCache := tokenexchange.NewCache(settings.TokenExchangeCacheExpiration, settings.TokenExchangeCacheCleanupInterval, settings.TokenExchangeNegativeCacheTTL, tokenExchangeAPI)
+	accessChecker := access.NewChecker(orgHost, access.Config{
+		GrantTTL:   settings.GrantCacheTTL,
+		RefusalTTL: settings.RefusalCacheTTL,
+		ErrorTTL:   settings.AuthorizeErrorCacheTTL,
+	})
 
 	repo := triggersrepo.NewRepository(store.DBS().Writer.DB)
 	if hexKey := strings.TrimSpace(settings.SigningSecretKeyHex); hexKey != "" {
@@ -79,7 +89,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 		repo.SetCipher(cipher)
 	}
 
-	webhookCache, err := startWebhookCache(ctx, settings, tokenExchangeCache, repo)
+	webhookCache, err := startWebhookCache(ctx, settings, repo)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start webhook cache: %w", err)
 	}
@@ -157,7 +167,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 					dispatcher = dispatcher.WithClusterLimiter(rlKV)
 				}
 			}
-			natsListener = buildListener(settings, tokenExchangeCache, repo, webhookCache, stateStore, dispatcher, triggerBreaker)
+			natsListener = buildListener(settings, accessChecker, repo, webhookCache, stateStore, dispatcher, triggerBreaker)
 			// At cutover a brand-new durable defaults to DeliverNew so the
 			// service doesn't replay retained telemetry and fire stale
 			// webhooks; "all" is opt-in for backfill/replay. Ignored once the
@@ -195,12 +205,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 		}
 	}
 
-	identityClient, err := identity.New(settings, logger)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create identity client: %w", err)
-	}
-
-	app, err := CreateFiberApp(logger, repo, webhookCache, tokenExchangeAPI, identityClient, settings, natsClient)
+	app, err := CreateFiberApp(logger, repo, webhookCache, accessChecker, settings, natsClient)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create fiber app: %w", err)
 	}
@@ -218,8 +223,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 // Run sets up the API routes and starts the HTTP server.
 func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 	webhookCache *webhookcache.WebhookCache,
-	tokenExchangeClient *tokenexchange.Client,
-	identityClient *identity.Client,
+	accessChecker webhook.AccessChecker,
 	settings *config.Settings,
 	natsClient *vtnats.Client) (*fiber.App, error) {
 
@@ -244,9 +248,6 @@ func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 		return c.SendString("Welcome to the vt!")
 	})
 
-	// Create a JWT middleware that verifies developer licenses.
-	// settings.IdentityAPIURL is loaded from your settings.yaml.
-
 	// Register Webhook routes.
 	audit := configaudit.New(natsClient)
 	webhookController, err := webhook.NewWebhookController(repo, webhookCache, settings.MaxAllowedCooldownPeriod)
@@ -254,7 +255,7 @@ func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 		return nil, fmt.Errorf("failed to create webhook controller: %w", err)
 	}
 	webhookController.WithAudit(audit)
-	vehicleSubscriptionController := webhook.NewVehicleSubscriptionController(repo, identityClient, tokenExchangeClient, webhookCache).WithAudit(audit)
+	vehicleSubscriptionController := webhook.NewVehicleSubscriptionController(repo, accessChecker, webhookCache).WithAudit(audit)
 
 	app.Get("/health", func(c *fiber.Ctx) error {
 		body := fiber.Map{
@@ -297,9 +298,9 @@ func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 		return c.JSON(body)
 	})
 
-	jwtMiddleware := auth.Middleware(settings)
-	devLicenseMiddleware := auth.NewDevLicenseValidator(identityClient)
-	devJWTAuth := app.Use(jwtMiddleware, devLicenseMiddleware)
+	// Everything below takes a dauth identity token under the DPoP scheme.
+	// The DID it names owns the webhooks it makes.
+	devJWTAuth := app.Use(auth.Middleware(settings))
 	// Webhook CRUD
 	devJWTAuth.Get("/v1/webhooks", webhookController.ListWebhooks)
 	devJWTAuth.Post("/v1/webhooks", webhookController.RegisterWebhook)
@@ -311,7 +312,7 @@ func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 
 	// Vehicle subscriptions
 	devJWTAuth.Post("/v1/webhooks/:webhookId/subscribe/list", vehicleSubscriptionController.SubscribeVehiclesFromList)
-	devJWTAuth.Post("/v1/webhooks/:webhookId/subscribe/all", vehicleSubscriptionController.SubscribeAllVehiclesToWebhook)
+
 	devJWTAuth.Post("/v1/webhooks/:webhookId/subscribe/:assetDID", vehicleSubscriptionController.AssignVehicleToWebhook)
 	devJWTAuth.Delete("/v1/webhooks/:webhookId/unsubscribe/list", vehicleSubscriptionController.UnsubscribeVehiclesFromList)
 	devJWTAuth.Delete("/v1/webhooks/:webhookId/unsubscribe/all", vehicleSubscriptionController.UnsubscribeAllVehiclesFromWebhook)
@@ -322,7 +323,7 @@ func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 }
 
 // startWebhookCache sets up and starts the Kafka consumer for signals and events.
-func startWebhookCache(ctx context.Context, settings *config.Settings, tokenExchangeAPI *tokenexchange.Cache, repo *triggersrepo.Repository) (*webhookcache.WebhookCache, error) {
+func startWebhookCache(ctx context.Context, settings *config.Settings, repo *triggersrepo.Repository) (*webhookcache.WebhookCache, error) {
 	// Initialize the in-memory webhook cache.
 	webhookCache := webhookcache.NewWebhookCache(repo, settings)
 
@@ -359,8 +360,8 @@ func startWebhookCache(ctx context.Context, settings *config.Settings, tokenExch
 // state store for cooldown / previousValue lookups and hands fires off to
 // the supplied dispatcher. State and dispatcher are required for the
 // production path; only the unit test harness passes nil.
-func buildListener(settings *config.Settings, tokenExchangeCache *tokenexchange.Cache, repo *triggersrepo.Repository, webhookCache *webhookcache.WebhookCache, state triggerevaluator.StateStore, dispatcher metriclistener.WebhookDispatcher, gate metriclistener.TriggerGate) *metriclistener.MetricListener {
-	evaluator := triggerevaluator.NewTriggerEvaluator(tokenExchangeCache)
+func buildListener(settings *config.Settings, accessChecker triggerevaluator.AccessChecker, repo *triggersrepo.Repository, webhookCache *webhookcache.WebhookCache, state triggerevaluator.StateStore, dispatcher metriclistener.WebhookDispatcher, gate metriclistener.TriggerGate) *metriclistener.MetricListener {
+	evaluator := triggerevaluator.NewTriggerEvaluator(accessChecker)
 	if state != nil {
 		evaluator = evaluator.WithStateStore(state)
 	}

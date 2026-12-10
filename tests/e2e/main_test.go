@@ -2,17 +2,22 @@ package e2e_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/DIMO-Network/vt/internal/config"
 	"github.com/DIMO-Network/vt/internal/safetransport"
 	"github.com/DIMO-Network/vt/tests"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
@@ -22,12 +27,19 @@ var (
 	servicesOnce sync.Once
 )
 
+// publicURL is the origin vt is told it is served at. newRequest sends every
+// request there, so a developer's DPoP proof names the URL vt expects.
+const publicURL = "http://vt.test"
+
+// vtDID is the DID vt signs in as to ask the org host.
+const vtDID = "did:dimo:vt-e2e"
+
 type TestServices struct {
-	Identity      *mockIdentityServer
-	Auth          *mockAuthServer
-	Postgres      *tests.TestContainer
-	TokenExchange *mockTokenExchangeServer
-	Settings      config.Settings
+	Auth     *mockDauth
+	OrgHost  *mockOrgHost
+	Postgres *tests.TestContainer
+	Settings config.Settings
+	keyDir   string
 }
 
 func TestMain(m *testing.M) {
@@ -60,14 +72,14 @@ func TestMain(m *testing.M) {
 }
 
 func (tc *TestServices) close() {
-	if tc.Identity != nil {
-		tc.Identity.Close()
-	}
 	if tc.Auth != nil {
 		tc.Auth.Close()
 	}
-	if tc.TokenExchange != nil {
-		tc.TokenExchange.Close()
+	if tc.OrgHost != nil {
+		tc.OrgHost.Close()
+	}
+	if tc.keyDir != "" {
+		_ = os.RemoveAll(tc.keyDir)
 	}
 	if tc.Postgres != nil {
 		tc.Postgres.Close()
@@ -81,12 +93,11 @@ func GetTestServices(t *testing.T) *TestServices {
 		logger := zerolog.New(os.Stdout).Level(zerolog.WarnLevel)
 		zerolog.DefaultContextLogger = &logger
 		settings := config.Settings{
-			Port:                8080,
-			MonPort:             9090,
-			JWKKeySetURL:        "http://127.0.0.1:3003/keys",
-			VehicleNFTAddress:   common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			DIMORegistryChainID: 137,
-			Cache:               config.CacheSettings{DebounceTime: -1},
+			Port:      8080,
+			MonPort:   9090,
+			PublicURL: publicURL,
+			DID:       vtDID,
+			Cache:     config.CacheSettings{DebounceTime: -1},
 		}
 
 		// Setup services
@@ -97,16 +108,6 @@ func GetTestServices(t *testing.T) *TestServices {
 			wg    sync.WaitGroup
 			dbErr error
 		)
-		waitForSetup(t, &wg, func(t *testing.T) {
-			identity := setupIdentityServer(t)
-			testServices.Identity = identity
-			testServices.Settings.IdentityAPIURL = identity.URL()
-		})
-		waitForSetup(t, &wg, func(t *testing.T) {
-			auth := setupAuthServer(t)
-			testServices.Auth = auth
-			testServices.Settings.JWKKeySetURL = auth.URL() + "/keys"
-		})
 		waitForSetup(t, &wg, func(_ *testing.T) {
 			db, err := tests.NewTestContainer(context.Background())
 			if err != nil {
@@ -116,17 +117,43 @@ func GetTestServices(t *testing.T) *TestServices {
 			testServices.Postgres = db
 			testServices.Settings.DB = db.Settings
 		})
-		waitForSetup(t, &wg, func(t *testing.T) {
-			tokenExchange := NewTestTokenExchangeAPI(t)
-			testServices.Settings.TokenExchangeGRPCAddr = tokenExchange.URL()
-			testServices.TokenExchange = tokenExchange
-		})
+
+		// dauth and the org host, and the key vt signs in with. On the test
+		// goroutine: they are quick, and the org host needs dauth.
+		auth := setupDauth(t)
+		testServices.Auth = auth
+		testServices.Settings.DauthURL = auth.URL()
+		testServices.Settings.IdentityIssuer = auth.Issuer()
+		testServices.Settings.IdentityJWKSURL = auth.JWKSURL()
+		orgHost := setupOrgHost(t, auth, vtDID)
+		testServices.OrgHost = orgHost
+		testServices.Settings.OrgHostURL = orgHost.URL()
+		keyDir, keyFile := writeSigningKey(t)
+		testServices.keyDir = keyDir
+		testServices.Settings.KeyFile = keyFile
+
 		wg.Wait()
 		// require lives on the test goroutine (unlike the setup goroutines above),
 		// so a container failure fails the triggering test cleanly.
 		require.NoError(t, dbErr)
 	})
 	return testServices
+}
+
+// writeSigningKey writes a new P-256 key as PEM, as VT_KEY_FILE holds it. The
+// directory outlives the test that happened to be first, so it is removed in
+// close and not by t.TempDir.
+func writeSigningKey(t *testing.T) (dir, file string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalECPrivateKey(priv)
+	require.NoError(t, err)
+	dir, err = os.MkdirTemp("", "vt-e2e-key")
+	require.NoError(t, err)
+	file = filepath.Join(dir, "key.pem")
+	require.NoError(t, os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600))
+	return dir, file
 }
 
 func waitForSetup(t *testing.T, wg *sync.WaitGroup, setup func(*testing.T)) {
@@ -141,5 +168,5 @@ func waitForSetup(t *testing.T, wg *sync.WaitGroup, setup func(*testing.T)) {
 // that the request carries a Host header: fasthttp 1.74 refuses an HTTP/1.1
 // request without one.
 func newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
-	return http.NewRequestWithContext(ctx, method, "http://vt.test"+path, body)
+	return http.NewRequestWithContext(ctx, method, publicURL+path, body)
 }

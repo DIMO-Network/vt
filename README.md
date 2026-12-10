@@ -54,6 +54,33 @@ To regenerate models:
 
 The vt provides webhook functionality for real-time vehicle telemetry notifications. Webhooks can be triggered by vehicle signals (like speed) or events (like harsh braking).
 
+### Authentication and access
+
+A webhook belongs to a DID. To call the API, sign in at dauth as that DID, naming vt's public URL (`PUBLIC_URL`) as the audience, with scope `read` to list and `write` to change anything. Present the identity token under the DPoP scheme, with a proof for each request:
+
+```
+Authorization: DPoP <identity token>
+DPoP: <proof for this method and URL, from the key the token is bound to>
+```
+
+A bearer token, a token signed in for another service, and a data token from dauth's `/exchange` are all refused.
+
+What a webhook is sent is decided by the org host (`ORG_HOST_URL`), the same authority dauth asks before issuing a data token. vt asks it, as its own DID (`VT_DID`), what the webhook's owner may read of the vehicle:
+
+| Data | Abilities the owner needs |
+| --- | --- |
+| A signal | Those listed for it by `GET /v1/webhooks/signals`: `telemetry:read`, `location:precise` or `location:approximate` |
+| An event | `telemetry:read` and `location:precise` |
+
+- **Subscribing** a vehicle needs a grant that covers the webhook's data now; otherwise the request is refused with 403.
+- **Each delivery** needs a grant that covers the reading's own timestamp. A reading from outside the grant's window is skipped. If the owner has no grant over the vehicle at all (never had one, or it was revoked), the vehicle is unsubscribed from the webhook.
+- An answer from the org host is reused for `GRANT_CACHE_TTL` (default 1m), so a revoked grant can keep delivering for that long.
+- If the org host or dauth cannot be reached, nothing is delivered and nothing is unsubscribed; the reading is retried.
+
+Vehicles are named by DID, exactly as the telemetry names them in the CloudEvent `subject`.
+
+Webhooks registered under a developer licence, before owners were DIDs, are kept in the database under an owner of the form `legacy:0x…`. No one can sign in as that owner, so they are not listed and do not fire.
+
 ### Webhook Registration
 
 To register a webhook, make a POST request to `/v1/webhooks` with the following payload:
@@ -216,7 +243,7 @@ Display names provide user-friendly identification for webhooks and have specifi
 
 #### Uniqueness
 
-- Display names must be unique per developer license
+- Display names must be unique per owner
 - The uniqueness constraint is case-insensitive
 
 #### Automatic Assignment
@@ -254,7 +281,7 @@ Example of a signal webhook payload:
   "source": "vt",
   "producer": "1fab16e0-3a51-4118-bc3a-6b6d2fecfe13", // UUID of the webhook
   "specversion": "1.0", // Version of the spec always 1.0
-  "subject": "did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:12345", // DID of the vehicle
+  "subject": "did:dimo:7f3c9a51d2e84b06", // DID of the vehicle
   "time": "2025-08-13T10:15:07.630545Z", // Timestamp of the cloudevent was created
   "type": "dimo.trigger", // Type of the cloudevent always dimo.trigger when sent from a webhook
   "datacontenttype": "application/json", // Content type of the data always application/json
@@ -264,14 +291,14 @@ Example of a signal webhook payload:
     "metricName": "vss.speed", // Name of the signal/event
     "webhookId": "1fab16e0-3a51-4118-bc3a-6b6d2fecfe13", // UUID of the webhook
     "webhookName": "Speed Alert", // Display    Name of the webhook
-    "assetDID": "did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:12345", // DID of the vehicle
+    "assetDID": "did:dimo:7f3c9a51d2e84b06", // DID of the vehicle
     "condition": "valueNumber \u003e 20", // Condition that was used to trigger the webhook escaped for json
     "signal": {
       "name": "speed", // Name of the signal
       "unit": "km/h", // Unit of the signal
       "timestamp": "2025-08-13T10:15:04.610342Z", // Timestamp of the signal was captured
       "source": "0xF26421509Efe92861a587482100c6d728aBf1CD0", // 0xAddress of the connection that produced the signal
-      "producer": "did:erc721:137:0x9c94C395cBcBDe662235E0A9d3bB87Ad708561BA:4359", // DID of the device that produced the signal
+      "producer": "did:dimo:5b1e0c77a9f24d13", // DID of the device that produced the signal
       "valueType": "float64", // data type of the value field either float64 or string
       "value": 25 // Value of the signal
     }

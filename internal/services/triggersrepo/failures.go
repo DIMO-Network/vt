@@ -7,7 +7,6 @@ import (
 
 	"github.com/DIMO-Network/server-garage/pkg/richerrors"
 	"github.com/DIMO-Network/vt/internal/db/models"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 )
 
@@ -16,7 +15,7 @@ import (
 // dispatcher on every successful delivery; cheap when there's nothing to
 // reset (single SELECT, then no UPDATE).
 func (r *Repository) ResetTriggerFailureCount(ctx context.Context, trigger *models.Trigger) error {
-	updatedTrigger, tx, err := r.GetTriggerByIDAndDeveloperLicenseForUpdate(ctx, trigger.ID, common.BytesToAddress(trigger.DeveloperLicenseAddress))
+	updatedTrigger, tx, err := r.GetTriggerByIDAndOwnerForUpdate(ctx, trigger.ID, trigger.OwnerDid)
 	if err != nil {
 		return fmt.Errorf("failed to fetch trigger for success reset: %w", err)
 	}
@@ -52,7 +51,7 @@ func (r *Repository) ResetTriggerFailureCount(ctx context.Context, trigger *mode
 // FailureCount; once failed, the trigger is dropped from the cache on the
 // next refresh.
 func (r *Repository) IncrementTriggerFailureCount(ctx context.Context, trigger *models.Trigger, failureReason error, maxFailureCount int) error {
-	updatedTrigger, tx, err := r.GetTriggerByIDAndDeveloperLicenseForUpdate(ctx, trigger.ID, common.BytesToAddress(trigger.DeveloperLicenseAddress))
+	updatedTrigger, tx, err := r.GetTriggerByIDAndOwnerForUpdate(ctx, trigger.ID, trigger.OwnerDid)
 	if err != nil {
 		return fmt.Errorf("failed to fetch trigger for failure handling: %w", err)
 	}

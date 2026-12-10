@@ -22,7 +22,7 @@ import (
 // only deletes vehicle subscriptions when permissions are revoked; failure-
 // count writes and reset live with the dispatcher post-Kafka deletion.
 type TriggerRepo interface {
-	DeleteVehicleSubscription(ctx context.Context, triggerID string, assetDid cloudevent.ERC721DID) (int64, error)
+	DeleteVehicleSubscription(ctx context.Context, triggerID string, assetDid string) (int64, error)
 }
 
 type TriggerEvaluator interface {
@@ -123,7 +123,7 @@ func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *mo
 // re-evaluated by another replica produces the same webhook ID. Falls back
 // to a random UUID when sourceID is empty (defensive; the call sites all
 // pass a CloudEvent ID from the inbound payload).
-func (m *MetricListener) createWebhookPayload(trigger *models.Trigger, assetDid cloudevent.ERC721DID, sourceID string) *cloudevent.CloudEvent[webhook.WebhookPayload] {
+func (m *MetricListener) createWebhookPayload(trigger *models.Trigger, assetDid string, sourceID string) *cloudevent.CloudEvent[webhook.WebhookPayload] {
 	id := webhookID(trigger.ID, sourceID)
 	payload := &cloudevent.CloudEvent[webhook.WebhookPayload]{
 		CloudEventHeader: cloudevent.CloudEventHeader{
@@ -137,7 +137,7 @@ func (m *MetricListener) createWebhookPayload(trigger *models.Trigger, assetDid 
 			// triggers-api" stamps the dispatcher service identity, which
 			// is at least stable.
 			Source:          "vt",
-			Subject:         assetDid.String(),
+			Subject:         assetDid,
 			Time:            time.Now().UTC(),
 			DataContentType: "application/json",
 			DataVersion:     trigger.Service + "/v1.0",

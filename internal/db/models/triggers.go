@@ -24,87 +24,87 @@ import (
 
 // Trigger is an object representing the database table.
 type Trigger struct {
-	ID                      string      `boil:"id" json:"id" toml:"id" yaml:"id"`
-	Service                 string      `boil:"service" json:"service" toml:"service" yaml:"service"`
-	MetricName              string      `boil:"metric_name" json:"metric_name" toml:"metric_name" yaml:"metric_name"`
-	Condition               string      `boil:"condition" json:"condition" toml:"condition" yaml:"condition"`
-	TargetURI               string      `boil:"target_uri" json:"target_uri" toml:"target_uri" yaml:"target_uri"`
-	CooldownPeriod          int         `boil:"cooldown_period" json:"cooldown_period" toml:"cooldown_period" yaml:"cooldown_period"`
-	DeveloperLicenseAddress []byte      `boil:"developer_license_address" json:"developer_license_address" toml:"developer_license_address" yaml:"developer_license_address"`
-	CreatedAt               time.Time   `boil:"created_at" json:"created_at" toml:"created_at" yaml:"created_at"`
-	UpdatedAt               time.Time   `boil:"updated_at" json:"updated_at" toml:"updated_at" yaml:"updated_at"`
-	Status                  string      `boil:"status" json:"status" toml:"status" yaml:"status"`
-	Description             null.String `boil:"description" json:"description,omitempty" toml:"description" yaml:"description,omitempty"`
-	FailureCount            int         `boil:"failure_count" json:"failure_count" toml:"failure_count" yaml:"failure_count"`
-	DisplayName             string      `boil:"display_name" json:"display_name" toml:"display_name" yaml:"display_name"`
-	SigningSecret           null.String `boil:"signing_secret" json:"signing_secret,omitempty" toml:"signing_secret" yaml:"signing_secret,omitempty"`
+	ID             string      `boil:"id" json:"id" toml:"id" yaml:"id"`
+	Service        string      `boil:"service" json:"service" toml:"service" yaml:"service"`
+	MetricName     string      `boil:"metric_name" json:"metric_name" toml:"metric_name" yaml:"metric_name"`
+	Condition      string      `boil:"condition" json:"condition" toml:"condition" yaml:"condition"`
+	TargetURI      string      `boil:"target_uri" json:"target_uri" toml:"target_uri" yaml:"target_uri"`
+	CooldownPeriod int         `boil:"cooldown_period" json:"cooldown_period" toml:"cooldown_period" yaml:"cooldown_period"`
+	CreatedAt      time.Time   `boil:"created_at" json:"created_at" toml:"created_at" yaml:"created_at"`
+	UpdatedAt      time.Time   `boil:"updated_at" json:"updated_at" toml:"updated_at" yaml:"updated_at"`
+	Status         string      `boil:"status" json:"status" toml:"status" yaml:"status"`
+	Description    null.String `boil:"description" json:"description,omitempty" toml:"description" yaml:"description,omitempty"`
+	FailureCount   int         `boil:"failure_count" json:"failure_count" toml:"failure_count" yaml:"failure_count"`
+	DisplayName    string      `boil:"display_name" json:"display_name" toml:"display_name" yaml:"display_name"`
+	SigningSecret  null.String `boil:"signing_secret" json:"signing_secret,omitempty" toml:"signing_secret" yaml:"signing_secret,omitempty"`
+	OwnerDid       string      `boil:"owner_did" json:"owner_did" toml:"owner_did" yaml:"owner_did"`
 
 	R *triggerR `boil:"-" json:"-" toml:"-" yaml:"-"`
 	L triggerL  `boil:"-" json:"-" toml:"-" yaml:"-"`
 }
 
 var TriggerColumns = struct {
-	ID                      string
-	Service                 string
-	MetricName              string
-	Condition               string
-	TargetURI               string
-	CooldownPeriod          string
-	DeveloperLicenseAddress string
-	CreatedAt               string
-	UpdatedAt               string
-	Status                  string
-	Description             string
-	FailureCount            string
-	DisplayName             string
-	SigningSecret           string
+	ID             string
+	Service        string
+	MetricName     string
+	Condition      string
+	TargetURI      string
+	CooldownPeriod string
+	CreatedAt      string
+	UpdatedAt      string
+	Status         string
+	Description    string
+	FailureCount   string
+	DisplayName    string
+	SigningSecret  string
+	OwnerDid       string
 }{
-	ID:                      "id",
-	Service:                 "service",
-	MetricName:              "metric_name",
-	Condition:               "condition",
-	TargetURI:               "target_uri",
-	CooldownPeriod:          "cooldown_period",
-	DeveloperLicenseAddress: "developer_license_address",
-	CreatedAt:               "created_at",
-	UpdatedAt:               "updated_at",
-	Status:                  "status",
-	Description:             "description",
-	FailureCount:            "failure_count",
-	DisplayName:             "display_name",
-	SigningSecret:           "signing_secret",
+	ID:             "id",
+	Service:        "service",
+	MetricName:     "metric_name",
+	Condition:      "condition",
+	TargetURI:      "target_uri",
+	CooldownPeriod: "cooldown_period",
+	CreatedAt:      "created_at",
+	UpdatedAt:      "updated_at",
+	Status:         "status",
+	Description:    "description",
+	FailureCount:   "failure_count",
+	DisplayName:    "display_name",
+	SigningSecret:  "signing_secret",
+	OwnerDid:       "owner_did",
 }
 
 var TriggerTableColumns = struct {
-	ID                      string
-	Service                 string
-	MetricName              string
-	Condition               string
-	TargetURI               string
-	CooldownPeriod          string
-	DeveloperLicenseAddress string
-	CreatedAt               string
-	UpdatedAt               string
-	Status                  string
-	Description             string
-	FailureCount            string
-	DisplayName             string
-	SigningSecret           string
+	ID             string
+	Service        string
+	MetricName     string
+	Condition      string
+	TargetURI      string
+	CooldownPeriod string
+	CreatedAt      string
+	UpdatedAt      string
+	Status         string
+	Description    string
+	FailureCount   string
+	DisplayName    string
+	SigningSecret  string
+	OwnerDid       string
 }{
-	ID:                      "triggers.id",
-	Service:                 "triggers.service",
-	MetricName:              "triggers.metric_name",
-	Condition:               "triggers.condition",
-	TargetURI:               "triggers.target_uri",
-	CooldownPeriod:          "triggers.cooldown_period",
-	DeveloperLicenseAddress: "triggers.developer_license_address",
-	CreatedAt:               "triggers.created_at",
-	UpdatedAt:               "triggers.updated_at",
-	Status:                  "triggers.status",
-	Description:             "triggers.description",
-	FailureCount:            "triggers.failure_count",
-	DisplayName:             "triggers.display_name",
-	SigningSecret:           "triggers.signing_secret",
+	ID:             "triggers.id",
+	Service:        "triggers.service",
+	MetricName:     "triggers.metric_name",
+	Condition:      "triggers.condition",
+	TargetURI:      "triggers.target_uri",
+	CooldownPeriod: "triggers.cooldown_period",
+	CreatedAt:      "triggers.created_at",
+	UpdatedAt:      "triggers.updated_at",
+	Status:         "triggers.status",
+	Description:    "triggers.description",
+	FailureCount:   "triggers.failure_count",
+	DisplayName:    "triggers.display_name",
+	SigningSecret:  "triggers.signing_secret",
+	OwnerDid:       "triggers.owner_did",
 }
 
 // Generated where
@@ -132,45 +132,36 @@ func (w whereHelperint) NIN(slice []int) qm.QueryMod {
 	return qm.WhereNotIn(fmt.Sprintf("%s NOT IN ?", w.field), values...)
 }
 
-type whereHelper__byte struct{ field string }
-
-func (w whereHelper__byte) EQ(x []byte) qm.QueryMod  { return qmhelper.Where(w.field, qmhelper.EQ, x) }
-func (w whereHelper__byte) NEQ(x []byte) qm.QueryMod { return qmhelper.Where(w.field, qmhelper.NEQ, x) }
-func (w whereHelper__byte) LT(x []byte) qm.QueryMod  { return qmhelper.Where(w.field, qmhelper.LT, x) }
-func (w whereHelper__byte) LTE(x []byte) qm.QueryMod { return qmhelper.Where(w.field, qmhelper.LTE, x) }
-func (w whereHelper__byte) GT(x []byte) qm.QueryMod  { return qmhelper.Where(w.field, qmhelper.GT, x) }
-func (w whereHelper__byte) GTE(x []byte) qm.QueryMod { return qmhelper.Where(w.field, qmhelper.GTE, x) }
-
 var TriggerWhere = struct {
-	ID                      whereHelperstring
-	Service                 whereHelperstring
-	MetricName              whereHelperstring
-	Condition               whereHelperstring
-	TargetURI               whereHelperstring
-	CooldownPeriod          whereHelperint
-	DeveloperLicenseAddress whereHelper__byte
-	CreatedAt               whereHelpertime_Time
-	UpdatedAt               whereHelpertime_Time
-	Status                  whereHelperstring
-	Description             whereHelpernull_String
-	FailureCount            whereHelperint
-	DisplayName             whereHelperstring
-	SigningSecret           whereHelpernull_String
+	ID             whereHelperstring
+	Service        whereHelperstring
+	MetricName     whereHelperstring
+	Condition      whereHelperstring
+	TargetURI      whereHelperstring
+	CooldownPeriod whereHelperint
+	CreatedAt      whereHelpertime_Time
+	UpdatedAt      whereHelpertime_Time
+	Status         whereHelperstring
+	Description    whereHelpernull_String
+	FailureCount   whereHelperint
+	DisplayName    whereHelperstring
+	SigningSecret  whereHelpernull_String
+	OwnerDid       whereHelperstring
 }{
-	ID:                      whereHelperstring{field: "\"vt\".\"triggers\".\"id\""},
-	Service:                 whereHelperstring{field: "\"vt\".\"triggers\".\"service\""},
-	MetricName:              whereHelperstring{field: "\"vt\".\"triggers\".\"metric_name\""},
-	Condition:               whereHelperstring{field: "\"vt\".\"triggers\".\"condition\""},
-	TargetURI:               whereHelperstring{field: "\"vt\".\"triggers\".\"target_uri\""},
-	CooldownPeriod:          whereHelperint{field: "\"vt\".\"triggers\".\"cooldown_period\""},
-	DeveloperLicenseAddress: whereHelper__byte{field: "\"vt\".\"triggers\".\"developer_license_address\""},
-	CreatedAt:               whereHelpertime_Time{field: "\"vt\".\"triggers\".\"created_at\""},
-	UpdatedAt:               whereHelpertime_Time{field: "\"vt\".\"triggers\".\"updated_at\""},
-	Status:                  whereHelperstring{field: "\"vt\".\"triggers\".\"status\""},
-	Description:             whereHelpernull_String{field: "\"vt\".\"triggers\".\"description\""},
-	FailureCount:            whereHelperint{field: "\"vt\".\"triggers\".\"failure_count\""},
-	DisplayName:             whereHelperstring{field: "\"vt\".\"triggers\".\"display_name\""},
-	SigningSecret:           whereHelpernull_String{field: "\"vt\".\"triggers\".\"signing_secret\""},
+	ID:             whereHelperstring{field: "\"vt\".\"triggers\".\"id\""},
+	Service:        whereHelperstring{field: "\"vt\".\"triggers\".\"service\""},
+	MetricName:     whereHelperstring{field: "\"vt\".\"triggers\".\"metric_name\""},
+	Condition:      whereHelperstring{field: "\"vt\".\"triggers\".\"condition\""},
+	TargetURI:      whereHelperstring{field: "\"vt\".\"triggers\".\"target_uri\""},
+	CooldownPeriod: whereHelperint{field: "\"vt\".\"triggers\".\"cooldown_period\""},
+	CreatedAt:      whereHelpertime_Time{field: "\"vt\".\"triggers\".\"created_at\""},
+	UpdatedAt:      whereHelpertime_Time{field: "\"vt\".\"triggers\".\"updated_at\""},
+	Status:         whereHelperstring{field: "\"vt\".\"triggers\".\"status\""},
+	Description:    whereHelpernull_String{field: "\"vt\".\"triggers\".\"description\""},
+	FailureCount:   whereHelperint{field: "\"vt\".\"triggers\".\"failure_count\""},
+	DisplayName:    whereHelperstring{field: "\"vt\".\"triggers\".\"display_name\""},
+	SigningSecret:  whereHelpernull_String{field: "\"vt\".\"triggers\".\"signing_secret\""},
+	OwnerDid:       whereHelperstring{field: "\"vt\".\"triggers\".\"owner_did\""},
 }
 
 // TriggerRels is where relationship names are stored.
@@ -229,8 +220,8 @@ func (r *triggerR) GetVehicleSubscriptions() VehicleSubscriptionSlice {
 type triggerL struct{}
 
 var (
-	triggerAllColumns            = []string{"id", "service", "metric_name", "condition", "target_uri", "cooldown_period", "developer_license_address", "created_at", "updated_at", "status", "description", "failure_count", "display_name", "signing_secret"}
-	triggerColumnsWithoutDefault = []string{"id", "service", "metric_name", "condition", "target_uri", "developer_license_address", "status"}
+	triggerAllColumns            = []string{"id", "service", "metric_name", "condition", "target_uri", "cooldown_period", "created_at", "updated_at", "status", "description", "failure_count", "display_name", "signing_secret", "owner_did"}
+	triggerColumnsWithoutDefault = []string{"id", "service", "metric_name", "condition", "target_uri", "status", "owner_did"}
 	triggerColumnsWithDefault    = []string{"cooldown_period", "created_at", "updated_at", "description", "failure_count", "display_name", "signing_secret"}
 	triggerPrimaryKeyColumns     = []string{"id"}
 	triggerGeneratedColumns      = []string{}

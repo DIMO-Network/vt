@@ -46,7 +46,7 @@ func fanoutAndFire[E any](
 	ctx context.Context,
 	m *MetricListener,
 	webhooks []*webhookcache.Webhook,
-	vehicleDID cloudevent.ERC721DID,
+	vehicleDID string,
 	raw json.RawMessage,
 	eval *E,
 	evaluate triggerEvalFn[E],
@@ -72,7 +72,7 @@ func evalAndFire[E any](
 	ctx context.Context,
 	m *MetricListener,
 	wh *webhookcache.Webhook,
-	vehicleDID cloudevent.ERC721DID,
+	vehicleDID string,
 	raw json.RawMessage,
 	eval *E,
 	evaluate triggerEvalFn[E],
@@ -92,7 +92,7 @@ func evalAndFire[E any](
 			// misconfigured developer and broadcasting each one would thrash
 			// every replica. Other replicas catch up via the periodic poll or
 			// the next permission-denied on their side.
-			m.webhookCache.InvalidateVehicleTrigger(vehicleDID.String(), wh.Trigger.ID)
+			m.webhookCache.InvalidateVehicleTrigger(vehicleDID, wh.Trigger.ID)
 		}
 		return nil
 	}

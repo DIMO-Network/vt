@@ -30,8 +30,8 @@ func TestBareSignalName(t *testing.T) {
 
 func TestDefaultPermissions(t *testing.T) {
 	assert.Equal(t, []string{
-		"privilege:GetNonLocationHistory",
-		"privilege:GetLocationHistory",
+		"telemetry:read",
+		"location:precise",
 	}, DefaultPermissions)
 }
 

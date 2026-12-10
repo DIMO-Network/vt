@@ -11,7 +11,7 @@
 //	triggers-state watch                      # tail bucket updates until Ctrl-C
 //
 // All commands accept -url and -bucket. The DID argument for `get` is the
-// full ERC721 DID string (did:erc721:<chain>:<contract>:<tokenId>).
+// vehicle's DID as vt stores it, such as did:dimo:<id>.
 package main
 
 import (
@@ -20,16 +20,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"math/big"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
+	"github.com/DIMO-Network/vt/internal/did"
 	"github.com/DIMO-Network/vt/internal/services/triggerstate"
-	"github.com/ethereum/go-ethereum/common"
 	nc "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -132,25 +129,24 @@ func cmdList(f flags) error {
 	return nil
 }
 
-func cmdGet(f flags, triggerID, did string) error {
+func cmdGet(f flags, triggerID, vehicleDID string) error {
 	conn, kv, err := open(f)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	parsed, err := parseDID(did)
-	if err != nil {
-		return err
+	if !did.Valid(vehicleDID) {
+		return fmt.Errorf("invalid DID: %q", vehicleDID)
 	}
-	key := triggerstate.Key(triggerID, parsed)
+	key := triggerstate.Key(triggerID, vehicleDID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	entry, err := kv.Get(ctx, key)
 	if err != nil {
 		if errors.Is(err, jetstream.ErrKeyNotFound) {
-			return fmt.Errorf("no record for %s (trigger=%s vehicle=%s)", key, triggerID, did)
+			return fmt.Errorf("no record for %s (trigger=%s vehicle=%s)", key, triggerID, vehicleDID)
 		}
 		return fmt.Errorf("kv get %q: %w", key, err)
 	}
@@ -240,35 +236,4 @@ func cmdWatch(f flags) error {
 		})
 	}
 	return nil
-}
-
-// parseDID accepts the standard ERC721 DID string
-// "did:erc721:<chain>:<contract>:<tokenId>" and returns the parsed struct.
-// The DID grammar is strict enough that we can do this without pulling in the
-// cloudevent package's full parser.
-func parseDID(s string) (cloudevent.ERC721DID, error) {
-	const prefix = "did:erc721:"
-	if !strings.HasPrefix(s, prefix) {
-		return cloudevent.ERC721DID{}, fmt.Errorf("invalid DID (missing %q prefix): %q", prefix, s)
-	}
-	parts := strings.Split(s[len(prefix):], ":")
-	if len(parts) != 3 {
-		return cloudevent.ERC721DID{}, fmt.Errorf("invalid DID (need chain:contract:tokenId): %q", s)
-	}
-	chain := new(big.Int)
-	if _, ok := chain.SetString(parts[0], 10); !ok {
-		return cloudevent.ERC721DID{}, fmt.Errorf("invalid chain id %q", parts[0])
-	}
-	if !common.IsHexAddress(parts[1]) {
-		return cloudevent.ERC721DID{}, fmt.Errorf("invalid contract address %q", parts[1])
-	}
-	token := new(big.Int)
-	if _, ok := token.SetString(parts[2], 10); !ok {
-		return cloudevent.ERC721DID{}, fmt.Errorf("invalid token id %q", parts[2])
-	}
-	return cloudevent.ERC721DID{
-		ChainID:         chain.Uint64(),
-		ContractAddress: common.HexToAddress(parts[1]),
-		TokenID:         token,
-	}, nil
 }

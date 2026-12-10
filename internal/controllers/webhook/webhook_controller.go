@@ -4,31 +4,28 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/server-garage/pkg/richerrors"
-	"github.com/DIMO-Network/vt/internal/auth"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/DIMO-Network/vt/internal/services/configaudit"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/signals"
 	"github.com/aarondl/null/v8"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/gofiber/fiber/v2"
 )
 
 type Repository interface {
 	CreateTrigger(ctx context.Context, req triggersrepo.CreateTriggerRequest) (*models.Trigger, error)
-	GetTriggersByDeveloperLicense(ctx context.Context, developerLicense common.Address) ([]*models.Trigger, error)
-	GetTriggerByIDAndDeveloperLicense(ctx context.Context, triggerID string, developerLicense common.Address) (*models.Trigger, error)
+	GetTriggersByOwner(ctx context.Context, owner string) ([]*models.Trigger, error)
+	GetTriggerByIDAndOwner(ctx context.Context, triggerID string, owner string) (*models.Trigger, error)
 	UpdateTrigger(ctx context.Context, trigger *models.Trigger) error
-	DeleteTrigger(ctx context.Context, triggerID string, developerLicense common.Address) error
-	RotateSigningSecret(ctx context.Context, triggerID string, developerLicense common.Address) (string, error)
+	DeleteTrigger(ctx context.Context, triggerID string, owner string) error
+	RotateSigningSecret(ctx context.Context, triggerID string, owner string) (string, error)
 
 	// subscriptions
-	CreateVehicleSubscription(ctx context.Context, assetDID cloudevent.ERC721DID, triggerID string) (*models.VehicleSubscription, error)
+	CreateVehicleSubscription(ctx context.Context, assetDID string, triggerID string) (*models.VehicleSubscription, error)
 	GetVehicleSubscriptionsByTriggerID(ctx context.Context, triggerID string) ([]*models.VehicleSubscription, error)
-	GetVehicleSubscriptionsByVehicleAndDeveloperLicense(ctx context.Context, assetDID cloudevent.ERC721DID, developerLicense common.Address) ([]*models.VehicleSubscription, error)
-	DeleteVehicleSubscription(ctx context.Context, triggerID string, assetDID cloudevent.ERC721DID) (int64, error)
+	GetVehicleSubscriptionsByVehicleAndOwner(ctx context.Context, assetDID string, owner string) ([]*models.VehicleSubscription, error)
+	DeleteVehicleSubscription(ctx context.Context, triggerID string, assetDID string) (int64, error)
 	DeleteAllVehicleSubscriptionsForTrigger(ctx context.Context, triggerID string) (int64, error)
 }
 
@@ -77,15 +74,15 @@ func (w *WebhookController) WithAudit(a ConfigAudit) *WebhookController {
 
 // publishAudit emits a config-change event for the audit trail. Failures are
 // logged via the audit publisher's own logging; the controller continues.
-func (w *WebhookController) publishAudit(ctx context.Context, op configaudit.Op, webhookID, devLicense string, snapshot map[string]any) {
+func (w *WebhookController) publishAudit(ctx context.Context, op configaudit.Op, webhookID, owner string, snapshot map[string]any) {
 	if w.audit == nil {
 		return
 	}
 	_ = w.audit.Publish(ctx, configaudit.Event{
-		Op:         op,
-		WebhookID:  webhookID,
-		DevLicense: devLicense,
-		Snapshot:   snapshot,
+		Op:        op,
+		WebhookID: webhookID,
+		Owner:     owner,
+		Snapshot:  snapshot,
 	})
 }
 
@@ -99,7 +96,7 @@ func (w *WebhookController) publishAudit(ctx context.Context, op configaudit.Op,
 // @Success      201      {object}  RegisterWebhookResponse    "Webhook registered successfully"
 // @Failure      400      "Invalid request payload or target URI"
 // @Failure      500      "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks [post]
 func (w *WebhookController) RegisterWebhook(c *fiber.Ctx) error {
 	var payload RegisterWebhookRequest
@@ -131,21 +128,21 @@ func (w *WebhookController) RegisterWebhook(c *fiber.Ctx) error {
 		return err
 	}
 
-	token, err := auth.GetDexJWT(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
 
 	req := triggersrepo.CreateTriggerRequest{
-		Service:                 payload.Service,
-		MetricName:              payload.MetricName,
-		Condition:               payload.Condition,
-		TargetURI:               payload.TargetURL,
-		Status:                  payload.Status,
-		Description:             payload.Description,
-		CooldownPeriod:          payload.CoolDownPeriod,
-		DeveloperLicenseAddress: token.EthereumAddress,
-		DisplayName:             payload.DisplayName,
+		Service:        payload.Service,
+		MetricName:     payload.MetricName,
+		Condition:      payload.Condition,
+		TargetURI:      payload.TargetURL,
+		Status:         payload.Status,
+		Description:    payload.Description,
+		CooldownPeriod: payload.CoolDownPeriod,
+		OwnerDID:       owner,
+		DisplayName:    payload.DisplayName,
 	}
 
 	trigger, err := w.repo.CreateTrigger(c.Context(), req)
@@ -161,7 +158,7 @@ func (w *WebhookController) RegisterWebhook(c *fiber.Ctx) error {
 	if trigger.SigningSecret.Valid {
 		secret = trigger.SigningSecret.String
 	}
-	w.publishAudit(c.Context(), configaudit.OpWebhookCreate, trigger.ID, token.EthereumAddress.Hex(), map[string]any{
+	w.publishAudit(c.Context(), configaudit.OpWebhookCreate, trigger.ID, owner, map[string]any{
 		"service":    trigger.Service,
 		"metricName": trigger.MetricName,
 		"targetUri":  trigger.TargetURI,
@@ -184,15 +181,15 @@ func (w *WebhookController) RegisterWebhook(c *fiber.Ctx) error {
 // @Success      200  {array}  WebhookView  "List of webhooks"
 // @Failure      401  "Unauthorized"
 // @Failure      500  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks [get]
 func (w *WebhookController) ListWebhooks(c *fiber.Ctx) error {
-	devLicense, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
 
-	triggers, err := w.repo.GetTriggersByDeveloperLicense(c.Context(), devLicense)
+	triggers, err := w.repo.GetTriggersByOwner(c.Context(), owner)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve webhooks: %w", err)
 	}
@@ -233,16 +230,16 @@ func (w *WebhookController) ListWebhooks(c *fiber.Ctx) error {
 // @Failure      400      "Invalid request payload"
 // @Failure      404      "Webhook not found"
 // @Failure      500      "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId} [put]
 func (w *WebhookController) UpdateWebhook(c *fiber.Ctx) error {
 	webhookId := c.Params("webhookId")
-	devLicense, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
 
-	event, err := w.repo.GetTriggerByIDAndDeveloperLicense(c.Context(), webhookId, devLicense)
+	event, err := w.repo.GetTriggerByIDAndOwner(c.Context(), webhookId, owner)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve webhook: %w", err)
 	}
@@ -294,7 +291,7 @@ func (w *WebhookController) UpdateWebhook(c *fiber.Ctx) error {
 	}
 
 	w.cache.ScheduleRefresh(c.Context())
-	w.publishAudit(c.Context(), configaudit.OpWebhookUpdate, event.ID, common.BytesToAddress(event.DeveloperLicenseAddress).Hex(), map[string]any{
+	w.publishAudit(c.Context(), configaudit.OpWebhookUpdate, event.ID, event.OwnerDid, map[string]any{
 		"status":    event.Status,
 		"targetUri": event.TargetURI,
 		"condition": event.Condition,
@@ -315,22 +312,22 @@ func (w *WebhookController) UpdateWebhook(c *fiber.Ctx) error {
 // @Success      200  {object}  RotateSigningSecretResponse  "New signing secret"
 // @Failure      404  "Webhook not found"
 // @Failure      500  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId}/rotate-secret [post]
 func (w *WebhookController) RotateSigningSecret(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
 	if err != nil {
 		return err
 	}
-	devLicense, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
-	secret, err := w.repo.RotateSigningSecret(c.Context(), webhookID, devLicense)
+	secret, err := w.repo.RotateSigningSecret(c.Context(), webhookID, owner)
 	if err != nil {
 		return err
 	}
-	w.publishAudit(c.Context(), configaudit.OpWebhookUpdate, webhookID, devLicense.Hex(), map[string]any{
+	w.publishAudit(c.Context(), configaudit.OpWebhookUpdate, webhookID, owner, map[string]any{
 		"secretRotated": true,
 	})
 	return c.Status(fiber.StatusOK).JSON(RotateSigningSecretResponse{
@@ -350,28 +347,28 @@ func (w *WebhookController) RotateSigningSecret(c *fiber.Ctx) error {
 // @Success      200  {object}  GenericResponse  "Webhook deleted successfully"
 // @Failure      404  "Webhook not found"
 // @Failure      500  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId} [delete]
 func (w *WebhookController) DeleteWebhook(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
 	if err != nil {
 		return err
 	}
-	devLicense, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
 
-	_, err = ownerCheck(c.Context(), w.repo, webhookID, devLicense)
+	_, err = ownerCheck(c.Context(), w.repo, webhookID, owner)
 	if err != nil {
 		return err
 	}
 
-	if err := w.repo.DeleteTrigger(c.Context(), webhookID, devLicense); err != nil {
+	if err := w.repo.DeleteTrigger(c.Context(), webhookID, owner); err != nil {
 		return fmt.Errorf("failed to delete webhook: %w", err)
 	}
 	w.cache.ScheduleRefresh(c.Context())
-	w.publishAudit(c.Context(), configaudit.OpWebhookDelete, webhookID, devLicense.Hex(), nil)
+	w.publishAudit(c.Context(), configaudit.OpWebhookDelete, webhookID, owner, nil)
 
 	return c.Status(fiber.StatusOK).JSON(GenericResponse{Message: "Webhook deleted successfully"})
 }
@@ -383,7 +380,7 @@ func (w *WebhookController) DeleteWebhook(c *fiber.Ctx) error {
 // @Produce      json
 // @Success      200  {array}  signals.SignalDefinition  "List of signal names"
 // @Failure      500  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/signals [get]
 func (w *WebhookController) GetSignalNames(c *fiber.Ctx) error {
 	return c.JSON(w.signalDefs)

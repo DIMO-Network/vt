@@ -135,7 +135,7 @@ Before flipping `NATS_MODE=exclusive` in **prod**:
 | `vt_audit_dropped_total` | non-zero → billing data loss; alert |
 | `vt_nats_consume_total{outcome="dlq"}` | non-zero → poison or D-class queue-full nak chain |
 | `vt_nats_eval_latency_seconds` p99 | SLO surface |
-| `vt_tokenexchange_cache_total{outcome="hit"}` rate | < 85% → permissions cache cold; consider shared KV cache |
+| `vt_access_cache_total{outcome="hit"}` rate | < 85% → permissions cache cold; consider shared KV cache |
 
 ---
 

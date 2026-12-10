@@ -2,15 +2,12 @@ package e2e_test
 
 import (
 	"context"
-	"math/big"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/services/triggerstate"
-	"github.com/ethereum/go-ethereum/common"
 	nc "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/require"
@@ -49,11 +46,7 @@ func TestDuplicateFireProducesIdenticalIDs(t *testing.T) {
 
 	store := triggerstate.New(stateKV, historyKV)
 
-	did := cloudevent.ERC721DID{
-		ChainID:         137,
-		ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-		TokenID:         big.NewInt(42),
-	}
+	did := "did:dimo:veh42"
 	triggerID := "dedup-trigger"
 	metric := "vss.speed"
 
@@ -81,7 +74,7 @@ func TestDuplicateFireProducesIdenticalIDs(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, triggerID, rec.TriggerID)
-	require.Equal(t, did.String(), rec.AssetDID)
+	require.Equal(t, did, rec.AssetDID)
 	// LastSnapshot carries the source-identifying body; the receiver-side
 	// deterministic webhook ID derivation hashes (triggerID, sourceID) - all
 	// N writers used the same sourceID, so all N (had we delivered them)

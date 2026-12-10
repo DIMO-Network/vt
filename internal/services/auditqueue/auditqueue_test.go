@@ -37,7 +37,7 @@ func TestQueueDrains(t *testing.T) {
 	go func() { _ = q.Run(ctx) }()
 
 	for i := 0; i < 32; i++ {
-		require.True(t, q.Submit(Entry{DevLicense: "0xdead", Record: []byte("{}")}))
+		require.True(t, q.Submit(Entry{Owner: "0xdead", Record: []byte("{}")}))
 	}
 	require.Eventually(t, func() bool { return p.calls.Load() == 32 }, 2*time.Second, 10*time.Millisecond)
 	cancel()
@@ -59,7 +59,7 @@ func TestQueueDrainsBufferOnShutdown(t *testing.T) {
 	go func() { done <- q.Run(ctx) }()
 
 	for range N {
-		require.True(t, q.Submit(Entry{DevLicense: "0xdead", Record: []byte("{}")}))
+		require.True(t, q.Submit(Entry{Owner: "0xdead", Record: []byte("{}")}))
 	}
 	// Cancel while most entries are still buffered; Run must drain them all
 	// before returning.
