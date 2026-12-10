@@ -17,7 +17,7 @@ func TestBasic(t *testing.T) {
 	if err != nil {
 		require.NoError(t, err)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), "GET", "/health", nil)
+	req, err := newRequest(t.Context(), "GET", "/health", nil)
 	if err != nil {
 		require.NoError(t, err)
 	}

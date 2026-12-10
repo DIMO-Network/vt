@@ -5,14 +5,15 @@ import (
 	"errors"
 
 	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 )
 
 const (
 	ValidationError = constError("invalid request")
 	// DuplicateKeyError is returned when a duplicate key error occurs.
-	DuplicateKeyError = pq.ErrorCode("23505")
+	DuplicateKeyError = pqerror.Code("23505")
 
-	ForeignKeyViolation = pq.ErrorCode("23503")
+	ForeignKeyViolation = pqerror.Code("23503")
 )
 
 // IsDuplicateKeyError checks if the error is a duplicate key error.
