@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/vt
   pullPolicy: IfNotPresent
-  tag: 4c32c09
+  tag: a784146
 imagePullSecrets: []
 command:
   - /app
