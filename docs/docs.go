@@ -19,7 +19,7 @@ const docTemplate = `{
             "get": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Retrieves all registered webhooks for the developer.",
@@ -51,7 +51,7 @@ const docTemplate = `{
             "post": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Registers a new webhook with the specified configuration. The target URI is validated to ensure it is a valid URL, responds with 200 within a timeout, and returns a verification token.",
@@ -96,7 +96,7 @@ const docTemplate = `{
             "get": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Fetches the list of signal names available for the data field.",
@@ -127,7 +127,7 @@ const docTemplate = `{
             "get": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Retrieves all webhook subscriptions for a given vehicle.",
@@ -182,7 +182,7 @@ const docTemplate = `{
             "get": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Returns every vehicle currently subscribed.",
@@ -235,7 +235,7 @@ const docTemplate = `{
             "put": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Updates the configuration of a webhook by its ID. The failure count is reset to 0 when updating a webhook.",
@@ -288,7 +288,7 @@ const docTemplate = `{
             "delete": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Deletes a webhook by its ID.",
@@ -328,7 +328,7 @@ const docTemplate = `{
             "post": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Generates and persists a new HMAC-SHA256 signing secret for\nthe webhook. The new secret is returned exactly once - store\nit on the receiver side before the response leaves the wire.",
@@ -364,72 +364,11 @@ const docTemplate = `{
                 }
             }
         },
-        "/v1/webhooks/{webhookId}/subscribe/all": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Subscribes every vehicle shared with this developer to the webhook.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Webhooks"
-                ],
-                "summary": "Subscribe all shared vehicles",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Webhook ID",
-                        "name": "webhookId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Count of subscribed vehicles",
-                        "schema": {
-                            "$ref": "#/definitions/internal_controllers_webhook.GenericResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "500": {
-                        "description": "Internal server error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            }
-        },
         "/v1/webhooks/{webhookId}/subscribe/list": {
             "post": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Subscribes each assetDID to the webhook.",
@@ -493,7 +432,7 @@ const docTemplate = `{
             "post": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Associates a vehicle with a specific event webhook.",
@@ -564,7 +503,7 @@ const docTemplate = `{
             "delete": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Removes every shared vehicle subscription for this webhook.",
@@ -625,7 +564,7 @@ const docTemplate = `{
             "delete": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Unsubscribes each assetDID from the webhook.",
@@ -689,7 +628,7 @@ const docTemplate = `{
             "delete": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "DPoPAuth": []
                     }
                 ],
                 "description": "Removes a vehicle's subscription.",
@@ -755,26 +694,6 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "big.Int": {
-            "type": "object"
-        },
-        "cloudevent.ERC721DID": {
-            "type": "object",
-            "properties": {
-                "chainId": {
-                    "type": "integer"
-                },
-                "contract": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "tokenId": {
-                    "$ref": "#/definitions/big.Int"
-                }
-            }
-        },
         "github_com_DIMO-Network_vt_internal_signals.SignalDefinition": {
             "type": "object",
             "properties": {
@@ -787,7 +706,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "permissions": {
-                    "description": "Permissions is the permission required to access the signal.",
+                    "description": "Permissions is the abilities a webhook's owner needs over a vehicle to\nbe sent the signal.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -839,7 +758,7 @@ const docTemplate = `{
                     "example": "This webhook is used to notify when the speed of the vehicle exceeds 55 mph."
                 },
                 "displayName": {
-                    "description": "DisplayName is a user-friendly unique name per developer license.\nif not provided, it will be set the to the Id of the webhook.",
+                    "description": "DisplayName is a user-friendly unique name per owner.\nif not provided, it will be set the to the Id of the webhook.",
                     "type": "string",
                     "example": "Speed Alert"
                 },
@@ -913,11 +832,7 @@ const docTemplate = `{
             "properties": {
                 "assetDid": {
                     "description": "AssetDid is the DID of the asset tied to the subscription.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/cloudevent.ERC721DID"
-                        }
-                    ]
+                    "type": "string"
                 },
                 "createdAt": {
                     "description": "CreatedAt is when the subscription was created.",
@@ -949,7 +864,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "displayName": {
-                    "description": "DisplayName updates the user-friendly unique name per developer license.",
+                    "description": "DisplayName updates the user-friendly unique name per owner.",
                     "type": "string"
                 },
                 "status": {
@@ -995,7 +910,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "displayName": {
-                    "description": "DisplayName is the user-friendly unique name per developer license.",
+                    "description": "DisplayName is the user-friendly unique name per owner.",
                     "type": "string"
                 },
                 "failureCount": {
@@ -1030,8 +945,8 @@ const docTemplate = `{
         }
     },
     "securityDefinitions": {
-        "BearerAuth": {
-            "description": "JWT Authorization header using the Bearer scheme. Example: \"Bearer {token}\"",
+        "DPoPAuth": {
+            "description": "A dauth identity token for this service under the DPoP scheme: \"DPoP {token}\". Each request also carries a DPoP header, a proof for that request from the key the token is bound to.",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

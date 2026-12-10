@@ -92,7 +92,7 @@ Standard DIMO CloudEvent, JSON-encoded, exactly as on the Kafka topics today.
 
 | Field | Requirement | Notes |
 |---|---|---|
-| `subject` | **required** | Full ERC721 DID of the vehicle: `did:erc721:<chainId>:<contract>:<tokenId>`. The service decodes this to route to subscriptions. A bad DID fails the message (→ retried → DLQ). |
+| `subject` | **required** | DID of the vehicle, e.g. `did:dimo:7f3c9a51d2e84b06`. The service matches it, as written, against subscriptions. A bad DID fails the message (→ retried → DLQ). |
 | `specversion` | `"1.0"` | |
 | `type` | `dimo.signal` / `dimo.event` | |
 | `time` | RFC3339 | Used for latency metrics. |
@@ -127,13 +127,14 @@ Every successful webhook delivery publishes the full webhook CloudEvent
 payload to:
 
 ```
-dimo.trigger.fired.<developerLicense>
+dimo.trigger.fired.<owner>
 ```
 
-`<developerLicense>` is the developer's license address (hex, `0x...`). The
+`<owner>` is the DID of the webhook's owner (e.g. `did:dimo:4c1d…`), with any
+`.` written as `_` so it stays one subject token. The
 payload `data` carries `webhookId` (== the trigger ID), `assetDid`,
-`metricName`, `service`, and the signal/event detail. Aggregate per developer
-license for usage accounting. Publishes are async/best-effort and must never
+`metricName`, `service`, and the signal/event detail. Aggregate per owner
+for usage accounting. Publishes are async/best-effort and must never
 be assumed to block delivery — treat the stream as eventually-consistent.
 
 ## ID semantics

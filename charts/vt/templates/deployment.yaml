@@ -59,8 +59,11 @@ spec:
               name: {{ include "vt.fullname" . }}-config
           - secretRef:
               name: {{ include "vt.fullname" . }}-secret
-          {{- if .Values.nats.credsEnabled }}
           volumeMounts:
+          - name: identity-key
+            mountPath: {{ .Values.identity.keyMountPath }}
+            readOnly: true
+          {{- if .Values.nats.credsEnabled }}
           - name: nats-creds
             mountPath: {{ .Values.nats.credsMountPath }}
             readOnly: true
@@ -87,8 +90,11 @@ spec:
             successThreshold: 1
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- if .Values.nats.credsEnabled }}
       volumes:
+      - name: identity-key
+        secret:
+          secretName: {{ include "vt.fullname" . }}-identity-key
+      {{- if .Values.nats.credsEnabled }}
       - name: nats-creds
         secret:
           secretName: {{ include "vt.fullname" . }}-nats-creds

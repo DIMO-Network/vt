@@ -27,21 +27,21 @@ const SubjectPrefix = "dimo.config.changed"
 type Op string
 
 const (
-	OpWebhookCreate     Op = "webhook.create"
-	OpWebhookUpdate     Op = "webhook.update"
-	OpWebhookDelete     Op = "webhook.delete"
-	OpSubscribeVehicle  Op = "subscription.create"
+	OpWebhookCreate      Op = "webhook.create"
+	OpWebhookUpdate      Op = "webhook.update"
+	OpWebhookDelete      Op = "webhook.delete"
+	OpSubscribeVehicle   Op = "subscription.create"
 	OpUnsubscribeVehicle Op = "subscription.delete"
 )
 
 // Event is the JSON payload.
 type Event struct {
-	Op           Op             `json:"op"`
-	At           time.Time      `json:"at"`
-	WebhookID    string         `json:"webhookId,omitempty"`
-	DevLicense   string         `json:"devLicense,omitempty"`
-	AssetDID     string         `json:"assetDid,omitempty"`
-	Snapshot     map[string]any `json:"snapshot,omitempty"`
+	Op        Op             `json:"op"`
+	At        time.Time      `json:"at"`
+	WebhookID string         `json:"webhookId,omitempty"`
+	Owner     string         `json:"owner,omitempty"`
+	AssetDID  string         `json:"assetDid,omitempty"`
+	Snapshot  map[string]any `json:"snapshot,omitempty"`
 }
 
 // Publisher is the interface API handlers depend on. Noop is used when NATS

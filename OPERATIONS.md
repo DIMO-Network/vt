@@ -31,7 +31,7 @@ Prometheus namespace: `vt`.
 | `vt_nats_eval_latency_seconds{stream, outcome}` | Histogram, JetStream timestamp to handler return. SLO surface. |
 | `vt_state_cas_conflicts_total{bucket, outcome}` | Concurrent writers on the same `(trigger, vehicle)`. `retry` = resolved on retry; `fallback` = persistent, ended in unconditional Put. A steady non-zero rate means duplicate webhook fires are happening; receivers must dedup via the deterministic CloudEvent ID. |
 | `vt_state_decode_errors_total{bucket}` | KV record JSON decode failures. Non-zero = schema mismatch or corruption. |
-| `vt_tokenexchange_cache_total{outcome}` | Permission cache outcomes. Steady-state hit rate should be > 90%. Spikes in `miss` at autoscale events are expected. |
+| `vt_access_cache_total{outcome}` | Outcomes of the cache in front of the org host's `/authorize` (`hit`, `miss`, `error`, `negative_set`, `negative_hit`). Spikes in `miss` at autoscale events are expected. Answers live for `GRANT_CACHE_TTL` (1m), far shorter than the 15m of the token-exchange cache this replaced, so expect a lower steady-state hit rate than the old > 90%; the new baseline has not been measured. Sustained `error` means the org host or dauth is not answering: nothing is delivered and nothing is unsubscribed while it lasts. |
 
 ---
 
@@ -116,16 +116,16 @@ twice. Receivers should dedup on the CloudEvent ID. If they can't, see
 PROD_HARDENING.md P1 "decouple webhook delivery from eval" - that's the
 fix.
 
-### Token-exchange cache hit rate drops
+### Access cache hit rate drops
 
-`vt_tokenexchange_cache_total{outcome=miss}` rate spikes
+`vt_access_cache_total{outcome=miss}` rate spikes
 typically happen at autoscale-up (cold caches on new pods). Sustained drop
 in hit rate means either:
 
-- token-exchange-api increased its TTL → ours is still 15m default, mismatch
-- subscriptions ballooned → cache is being evicted
+- `GRANT_CACHE_TTL` was lowered, or readings per (owner, vehicle) arrive less often than it
+- subscriptions ballooned → more distinct (owner, vehicle) pairs to ask about
 
-Tune `TOKEN_EXCHANGE_CACHE_EXPIRATION` if needed.
+Tune `GRANT_CACHE_TTL` if needed: longer means fewer org host calls and a longer wait before a revoked grant stops delivering.
 
 ### Latency histogram p99 climbs
 

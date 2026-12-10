@@ -88,7 +88,7 @@ The vt is a webhook-based notification system that monitors vehicle telemetry da
 │              REST API (Fiber)                   │
 │  • CRUD operations for webhooks                 │
 │  • Vehicle subscription management              │
-│  • JWT authentication                           │
+│  • Identity token (DPoP) authentication         │
 └─────────────────────────────────────────────────┘
        ↓
 ┌─────────────┐
@@ -122,7 +122,7 @@ A **trigger** (also called a webhook) is a user-defined rule that monitors vehic
 - `condition`: CEL expression that evaluates to true/false
 - `target_uri`: HTTPS endpoint to POST webhooks to
 - `cooldown_period`: Minimum seconds between successive webhook calls
-- `developer_license_address`: Ethereum address of the developer who owns this webhook
+- `owner_did`: DID of the webhook's owner, the `sub` of the identity token that registered it
 - `display_name`: User-friendly name for the webhook
 - `status`: `enabled`, `disabled`, `failed`, or `deleted`
 - `failure_count`: Number of consecutive failures (auto-disabled at threshold)
@@ -141,14 +141,14 @@ A **subscription** is a many-to-many relationship between vehicles and webhooks.
 
 **Key Fields:**
 
-- `asset_did`: Vehicle DID (e.g., `did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:12345`)
+- `asset_did`: Vehicle DID, as the telemetry's CloudEvent `subject` gives it (e.g., `did:dimo:7f3c9a51d2e84b06`)
 - `trigger_id`: UUID of the webhook
 
 **Why Subscriptions Exist:**
 
 - Allows developers to target specific vehicles
-- Enables permission checking (developer must have access to the vehicle)
-- Supports both "subscribe all" and "subscribe list" patterns
+- Enables permission checking (the owner must hold a grant over the vehicle)
+- Supports subscribing one vehicle or a list
 
 **Code References:**
 
@@ -245,14 +245,14 @@ previousMetadata; // Previous metadata
 
 ```
 1. Developer makes POST /v1/webhooks/{webhookId}/subscribe/{assetDID}
-   (or uses /subscribe/list or /subscribe/all)
+   (or uses /subscribe/list)
    ↓
 2. Vehicle Subscription Controller validates ownership
    • Checks if webhook belongs to developer
    ↓
-3. Controller checks permissions via Token Exchange API
-   • Validates developer has required privileges for vehicle
-   • Signal-specific permissions (e.g., GetLocationHistory)
+3. Controller asks the org host (POST /authorize) what the owner may read
+   • The grant must cover the webhook's data now
+   • Signal-specific abilities (e.g., location:precise)
    ↓
 4. Repository creates subscription record
    ↓
@@ -365,7 +365,7 @@ Example:
 
 ```go
 {
-  "did:erc721:137:0xbA...cF:12345": {
+  "did:dimo:7f3c9a51d2e84b06": {
     "signals:vss.speed": [webhook1, webhook2],
     "events:behavior.harshBraking": [webhook3]
   }
@@ -396,7 +396,7 @@ Example:
 
 **Evaluation Steps:**
 
-1. **Permission Check:** Calls Token Exchange API to verify developer has access
+1. **Permission Check:** Asks the org host (through `internal/access`, which caches the answer) whether the owner's grant covers the reading's timestamp
 2. **Cooldown Check:** Ensures enough time has passed since last trigger
 3. **Condition Evaluation:** Runs CEL program with current and previous data
 
@@ -406,7 +406,8 @@ Example:
 type TriggerEvaluationResult struct {
     ShouldFire       bool  // Should webhook be sent?
     CoolDownNotMet   bool  // Cooldown period not elapsed
-    PermissionDenied bool  // Developer lacks permission
+    PermissionDenied bool  // Owner has no grant over the vehicle: unsubscribe
+    NotCovered       bool  // Grant does not cover this reading's time: skip
     ConditionNotMet  bool  // CEL condition evaluated to false
 }
 ```
@@ -423,7 +424,7 @@ type TriggerEvaluationResult struct {
 **Key Methods:**
 
 - `CreateTrigger()`: Inserts new webhook with validation
-- `GetTriggersByDeveloperLicense()`: Lists webhooks for a developer
+- `GetTriggersByOwner()`: Lists webhooks for an owner DID
 - `CreateVehicleSubscription()`: Links vehicle to webhook
 - `GetLastLogValue()`: Retrieves last trigger log (for cooldown & previous value)
 - `IncrementTriggerFailureCount()`: Handles webhook delivery failures
@@ -522,8 +523,8 @@ metric_name              text NOT NULL  -- Signal/event name
 condition                text NOT NULL  -- CEL expression
 target_uri               text NOT NULL  -- Webhook URL
 cooldown_period          integer NOT NULL DEFAULT 0
-developer_license_address bytea NOT NULL  -- Ethereum address
-display_name             text NOT NULL  -- User-friendly name (unique per developer)
+owner_did                text NOT NULL  -- Owner's DID ('legacy:0x…' for rows from before DIDs)
+display_name             text NOT NULL  -- User-friendly name (unique per owner)
 status                   text NOT NULL  -- 'enabled', 'disabled', 'failed', 'deleted'
 description              text
 failure_count            integer NOT NULL DEFAULT 0
@@ -533,12 +534,12 @@ updated_at               timestamptz NOT NULL
 
 **Indexes:**
 
-- Unique index on `(developer_license_address, display_name)` where `status != 'deleted'`
+- Unique index on `(owner_did, display_name)` where `status != 'deleted'`
 
 #### `vehicle_subscriptions`
 
 ```sql
-asset_did    text NOT NULL     -- Vehicle DID (ERC721)
+asset_did    text NOT NULL     -- Vehicle DID
 trigger_id   uuid NOT NULL     -- References triggers(id)
 created_at   timestamptz NOT NULL
 updated_at   timestamptz NOT NULL
@@ -685,9 +686,9 @@ The failure handling logic implements a circuit breaker pattern:
    ORDER BY last_triggered_at DESC LIMIT 1;
    ```
 
-6. ✅ Does developer have permission? Check Token Exchange API
-   - Look for "Insufficient vehicle permissions" in logs
-   - Verify signal permissions match requirements
+6. ✅ Does the owner hold a grant? Ask the org host
+   - A grant must cover the vehicle, the signal's abilities and the reading's timestamp
+   - `vt_access_cache_total{outcome="error"}` rising means the org host or dauth is not answering
 
 **Code References:**
 
@@ -756,7 +757,8 @@ The failure handling logic implements a circuit breaker pattern:
 ```bash
 # Test condition during webhook creation
 curl -X POST http://localhost:8080/v1/webhooks \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: DPoP $TOKEN" \
+  -H "DPoP: $PROOF" \
   -d '{
     "service": "signals",
     "metricName": "vss.speed",
@@ -775,18 +777,19 @@ curl -X POST http://localhost:8080/v1/webhooks \
 **Symptoms:**
 
 - Subscriptions auto-deleted
-- "Insufficient vehicle permissions" in logs
+- 403 when subscribing a vehicle
 
 **Causes:**
 
-1. Developer license doesn't have required privileges
-2. Signal requires location permission but developer only has non-location
-3. Vehicle access revoked after subscription created
+1. The owner's DID holds no grant over the vehicle
+2. The signal needs `location:precise` but the grant gives only `telemetry:read`
+3. The grant was revoked after the subscription was created
 
 **Fix:**
 
-- Check signal permissions: `GET /v1/webhooks/signals`
-- Verify developer has correct privileges in Token Exchange API
+- Check the signal's abilities: `GET /v1/webhooks/signals`
+- Check the owner's grant at the org host (`ORG_HOST_URL`)
+- If every check fails, vt itself may be refused: its DID (`VT_DID`) must be in the org host's `ISSUER_DIDS`, and the org host's URL in dauth's allowed sign-in audiences
 - Signal definitions: [`internal/signals/signals.go`](internal/signals/signals.go)
 
 **Code References:**
@@ -912,14 +915,7 @@ Kubernetes deployment configuration is in [`charts/vt/`](charts/vt/)
 
 ### 3. Permission Caching
 
-**Current Issue**: Permissions are checked on every webhook evaluation, which can be slow and resource-intensive, especially under high load.
-
-**Proposed Solution**: Implement a permission caching layer with a time-to-live (TTL) mechanism:
-
-- Cache permission check results for 15 minutes (similar to JWT expiration patterns)
-- Use the user/vehicle combination as the cache key
-- Significantly reduce latency for webhook evaluations
-- Balance security requirements with performance needs
+Done: `internal/access` reuses an org host answer for `GRANT_CACHE_TTL` (1m), a refusal for `REFUSAL_CACHE_TTL` (10s) and a failure for `AUTHORIZE_ERROR_CACHE_TTL` (3s), keyed by owner, vehicle and abilities. The cached answer is the grant's time windows, so readings with different timestamps share it.
 
 ### 4. Credit Tracking
 - tracking and or rate limiting per dev 

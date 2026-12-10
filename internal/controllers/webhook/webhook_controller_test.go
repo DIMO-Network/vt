@@ -21,9 +21,7 @@ import (
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/signals"
 	"github.com/aarondl/null/v8"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/gofiber/fiber/v2"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,8 +64,8 @@ func TestWebhookController_RegisterWebhook(t *testing.T) {
 		controller, mockRepo, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks", controller.RegisterWebhook)
 
 		// Setup test server for webhook verification
@@ -131,8 +129,8 @@ func TestWebhookController_RegisterWebhook(t *testing.T) {
 		controller, _, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks", controller.RegisterWebhook)
 
 		req := httptest.NewRequest(http.MethodPost, "/webhooks", bytes.NewReader([]byte("invalid json")))
@@ -149,8 +147,8 @@ func TestWebhookController_RegisterWebhook(t *testing.T) {
 		controller, _, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks", controller.RegisterWebhook)
 
 		payload := RegisterWebhookRequest{
@@ -182,8 +180,8 @@ func TestWebhookController_RegisterWebhook(t *testing.T) {
 		controller, _, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks", controller.RegisterWebhook)
 
 		payload := RegisterWebhookRequest{
@@ -211,8 +209,8 @@ func TestWebhookController_RegisterWebhook(t *testing.T) {
 		controller, _, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks", controller.RegisterWebhook)
 
 		// Setup test server that returns wrong token
@@ -251,8 +249,8 @@ func TestWebhookController_ListWebhooks(t *testing.T) {
 		controller, mockRepo, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Get("/webhooks", controller.ListWebhooks)
 
 		triggers := []*models.Trigger{
@@ -271,7 +269,7 @@ func TestWebhookController_ListWebhooks(t *testing.T) {
 		}
 
 		mockRepo.EXPECT().
-			GetTriggersByDeveloperLicense(gomock.Any(), gomock.Any()).
+			GetTriggersByOwner(gomock.Any(), gomock.Any()).
 			Return(triggers, nil).
 			Times(1)
 
@@ -295,12 +293,12 @@ func TestWebhookController_ListWebhooks(t *testing.T) {
 		controller, mockRepo, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Get("/webhooks", controller.ListWebhooks)
 
 		mockRepo.EXPECT().
-			GetTriggersByDeveloperLicense(gomock.Any(), gomock.Any()).
+			GetTriggersByOwner(gomock.Any(), gomock.Any()).
 			Return([]*models.Trigger{}, nil).
 			Times(1)
 
@@ -326,8 +324,8 @@ func TestWebhookController_UpdateWebhook(t *testing.T) {
 		controller, mockRepo, mockCache := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Put("/webhooks/:webhookId", controller.UpdateWebhook)
 		triggerID := uuid.New().String()
 		existingTrigger := &models.Trigger{
@@ -347,7 +345,7 @@ func TestWebhookController_UpdateWebhook(t *testing.T) {
 		}
 
 		mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), triggerID, gomock.Any()).
+			GetTriggerByIDAndOwner(gomock.Any(), triggerID, gomock.Any()).
 			Return(existingTrigger, nil).
 			Times(1)
 
@@ -394,15 +392,15 @@ func TestWebhookController_DeleteWebhook(t *testing.T) {
 
 		triggerID := uuid.New().String()
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Delete("/webhooks/:webhookId", controller.DeleteWebhook)
 
 		mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), triggerID, gomock.Any()).
+			GetTriggerByIDAndOwner(gomock.Any(), triggerID, gomock.Any()).
 			Return(&models.Trigger{
-				ID:                      triggerID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
+				ID:       triggerID,
+				OwnerDid: owner,
 			}, nil).
 			Times(1)
 
@@ -437,8 +435,8 @@ func TestWebhookController_GetSignalNames(t *testing.T) {
 		controller, _, _ := newWebhookControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Get("/signals", controller.GetSignalNames)
 
 		req := httptest.NewRequest(http.MethodGet, "/signals", nil)
@@ -457,17 +455,11 @@ func TestWebhookController_GetSignalNames(t *testing.T) {
 }
 
 // Helper function to inject a test token into the fiber context
-func tokenInjector(address common.Address) fiber.Handler {
-	tok := &auth.Token{
-		CustomDexClaims: auth.CustomDexClaims{
-			EthereumAddress: address,
-		},
-	}
-	jwtToken := &jwt.Token{
-		Claims: tok,
-	}
+// tokenInjector marks every request as authenticated as owner, as
+// auth.Middleware does once a token has passed its checks.
+func tokenInjector(owner string) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		c.Locals(auth.UserJwtKey, jwtToken)
+		c.Locals(auth.CallerKey, owner)
 		return c.Next()
 	}
 }

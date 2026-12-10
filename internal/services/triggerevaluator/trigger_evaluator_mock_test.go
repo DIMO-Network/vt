@@ -12,10 +12,10 @@ package triggerevaluator
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
-	cloudevent "github.com/DIMO-Network/cloudevent"
+	access "github.com/DIMO-Network/vt/internal/access"
 	triggerstate "github.com/DIMO-Network/vt/internal/services/triggerstate"
-	common "github.com/ethereum/go-ethereum/common"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -44,7 +44,7 @@ func (m *MockStateStore) EXPECT() *MockStateStoreMockRecorder {
 }
 
 // LastFire mocks base method.
-func (m *MockStateStore) LastFire(ctx context.Context, triggerID string, vehicleDID cloudevent.ERC721DID) (triggerstate.Record, bool, error) {
+func (m *MockStateStore) LastFire(ctx context.Context, triggerID, vehicleDID string) (triggerstate.Record, bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "LastFire", ctx, triggerID, vehicleDID)
 	ret0, _ := ret[0].(triggerstate.Record)
@@ -60,7 +60,7 @@ func (mr *MockStateStoreMockRecorder) LastFire(ctx, triggerID, vehicleDID any) *
 }
 
 // LastMetric mocks base method.
-func (m *MockStateStore) LastMetric(ctx context.Context, vehicleDID cloudevent.ERC721DID, metricName string) (triggerstate.MetricRecord, bool, error) {
+func (m *MockStateStore) LastMetric(ctx context.Context, vehicleDID, metricName string) (triggerstate.MetricRecord, bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "LastMetric", ctx, vehicleDID, metricName)
 	ret0, _ := ret[0].(triggerstate.MetricRecord)
@@ -75,41 +75,41 @@ func (mr *MockStateStoreMockRecorder) LastMetric(ctx, vehicleDID, metricName any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LastMetric", reflect.TypeOf((*MockStateStore)(nil).LastMetric), ctx, vehicleDID, metricName)
 }
 
-// MockTokenExchangeClient is a mock of TokenExchangeClient interface.
-type MockTokenExchangeClient struct {
+// MockAccessChecker is a mock of AccessChecker interface.
+type MockAccessChecker struct {
 	ctrl     *gomock.Controller
-	recorder *MockTokenExchangeClientMockRecorder
+	recorder *MockAccessCheckerMockRecorder
 	isgomock struct{}
 }
 
-// MockTokenExchangeClientMockRecorder is the mock recorder for MockTokenExchangeClient.
-type MockTokenExchangeClientMockRecorder struct {
-	mock *MockTokenExchangeClient
+// MockAccessCheckerMockRecorder is the mock recorder for MockAccessChecker.
+type MockAccessCheckerMockRecorder struct {
+	mock *MockAccessChecker
 }
 
-// NewMockTokenExchangeClient creates a new mock instance.
-func NewMockTokenExchangeClient(ctrl *gomock.Controller) *MockTokenExchangeClient {
-	mock := &MockTokenExchangeClient{ctrl: ctrl}
-	mock.recorder = &MockTokenExchangeClientMockRecorder{mock}
+// NewMockAccessChecker creates a new mock instance.
+func NewMockAccessChecker(ctrl *gomock.Controller) *MockAccessChecker {
+	mock := &MockAccessChecker{ctrl: ctrl}
+	mock.recorder = &MockAccessCheckerMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockTokenExchangeClient) EXPECT() *MockTokenExchangeClientMockRecorder {
+func (m *MockAccessChecker) EXPECT() *MockAccessCheckerMockRecorder {
 	return m.recorder
 }
 
-// HasVehiclePermissions mocks base method.
-func (m *MockTokenExchangeClient) HasVehiclePermissions(ctx context.Context, vehicleDID cloudevent.ERC721DID, developerLicense common.Address, permissions []string) (bool, error) {
+// Check mocks base method.
+func (m *MockAccessChecker) Check(ctx context.Context, owner, vehicleDID string, abilities []string, at time.Time) (access.Decision, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "HasVehiclePermissions", ctx, vehicleDID, developerLicense, permissions)
-	ret0, _ := ret[0].(bool)
+	ret := m.ctrl.Call(m, "Check", ctx, owner, vehicleDID, abilities, at)
+	ret0, _ := ret[0].(access.Decision)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// HasVehiclePermissions indicates an expected call of HasVehiclePermissions.
-func (mr *MockTokenExchangeClientMockRecorder) HasVehiclePermissions(ctx, vehicleDID, developerLicense, permissions any) *gomock.Call {
+// Check indicates an expected call of Check.
+func (mr *MockAccessCheckerMockRecorder) Check(ctx, owner, vehicleDID, abilities, at any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasVehiclePermissions", reflect.TypeOf((*MockTokenExchangeClient)(nil).HasVehiclePermissions), ctx, vehicleDID, developerLicense, permissions)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Check", reflect.TypeOf((*MockAccessChecker)(nil).Check), ctx, owner, vehicleDID, abilities, at)
 }

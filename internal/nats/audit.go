@@ -13,8 +13,8 @@ import (
 // Lives in audit.go (was bridge.go) since the Kafka->NATS republish helpers
 // were ripped out post-cutover. The audit stream is the only publish path
 // the service owns now; everything else is a consume + dispatch.
-func (c *Client) PublishTriggerFired(ctx context.Context, devLicense string, record []byte) error {
-	subject := AuditSubject(devLicense)
+func (c *Client) PublishTriggerFired(ctx context.Context, owner string, record []byte) error {
+	subject := AuditSubject(owner)
 	if _, err := c.JS.PublishAsync(subject, record); err != nil {
 		MetricsPublish(c.cfg.AuditStream, "error")
 		return fmt.Errorf("audit publish %q: %w", subject, err)

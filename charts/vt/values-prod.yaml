@@ -13,14 +13,16 @@ env:
   DB_MAX_OPEN_CONNECTIONS: '100'
   DB_MAX_IDLE_CONNECTIONS: '30'
   SERVICE_NAME: vt
-  JWK_KEY_SET_URL: https://auth.dimo.zone/keys
-  IDENTITY_API_URL: https://identity-api.dimo.zone/query
-  TOKEN_EXCHANGE_GRPC_ADDR: token-exchange-api-prod:8086
-  DIMO_REGISTRY_CHAIN_ID: 137
-  VEHICLE_NFT_ADDRESS: '0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF'
+  PUBLIC_URL: https://vt.dimo.zone
+  IDENTITY_ISSUER: https://dauth.dimo.zone/signin
+  IDENTITY_JWKS_URL: https://dauth.dimo.zone/signin/keys
+  DAUTH_URL: https://dauth.dimo.zone
+  # No org host runs in prod yet. vt refuses to start without ORG_HOST_URL,
+  # so this file cannot be released until there is one to name here and a
+  # prod VT_DID. Blanked so the dev host and DID are not inherited.
+  ORG_HOST_URL: ''
+  VT_DID: ''
   MAX_IN_FLIGHT: 50
-  TOKEN_EXCHANGE_CACHE_EXPIRATION: 10m
-  TOKEN_EXCHANGE_CACHE_CLEANUP_INTERVAL: 2m
   # NATS JetStream ingest. This is what activates the consume+dispatch
   # pipeline in prod; without NATS_MODE=exclusive the service runs API-only.
   # DELIVER_POLICY=new is the safe cutover default (no replay of retained

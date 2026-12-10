@@ -3,14 +3,11 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
-	"math/big"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/services/triggerstate"
-	"github.com/ethereum/go-ethereum/common"
 	nc "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/require"
@@ -45,11 +42,7 @@ func TestTriggerStateCAS(t *testing.T) {
 
 	store := triggerstate.New(stateKV, historyKV)
 
-	did := cloudevent.ERC721DID{
-		ChainID:         137,
-		ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-		TokenID:         big.NewInt(7),
-	}
+	did := "did:dimo:veh7"
 	triggerID := "race-trigger"
 	metric := "vss.speed"
 
@@ -80,6 +73,6 @@ func TestTriggerStateCAS(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, triggerID, rec.TriggerID)
-	require.Equal(t, did.String(), rec.AssetDID)
+	require.Equal(t, did, rec.AssetDID)
 	require.NotEmpty(t, rec.LastSnapshot, "snapshot from winning writer must be preserved")
 }

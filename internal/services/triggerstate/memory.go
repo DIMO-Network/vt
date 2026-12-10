@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"sync"
 	"time"
-
-	"github.com/DIMO-Network/cloudevent"
 )
 
 // InMemoryStore is a process-local fallback Store for setups without NATS.
@@ -28,7 +26,7 @@ func NewInMemory() *InMemoryStore {
 }
 
 // LastFire returns the last fire record for (trigger, vehicle).
-func (s *InMemoryStore) LastFire(_ context.Context, triggerID string, vehicleDID cloudevent.ERC721DID) (Record, bool, error) {
+func (s *InMemoryStore) LastFire(_ context.Context, triggerID string, vehicleDID string) (Record, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r, ok := s.triggers[TriggerKey(triggerID, vehicleDID)]
@@ -36,7 +34,7 @@ func (s *InMemoryStore) LastFire(_ context.Context, triggerID string, vehicleDID
 }
 
 // LastMetric returns the last fire record for (vehicle, metric).
-func (s *InMemoryStore) LastMetric(_ context.Context, vehicleDID cloudevent.ERC721DID, metricName string) (MetricRecord, bool, error) {
+func (s *InMemoryStore) LastMetric(_ context.Context, vehicleDID string, metricName string) (MetricRecord, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r, ok := s.metrics[MetricKey(vehicleDID, metricName)]
@@ -45,19 +43,19 @@ func (s *InMemoryStore) LastMetric(_ context.Context, vehicleDID cloudevent.ERC7
 
 // RecordFire writes both records under one lock so a concurrent LastFire +
 // LastMetric pair sees a consistent view.
-func (s *InMemoryStore) RecordFire(_ context.Context, triggerID, metricName string, vehicleDID cloudevent.ERC721DID, at time.Time, snapshot json.RawMessage) error {
+func (s *InMemoryStore) RecordFire(_ context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.triggers[TriggerKey(triggerID, vehicleDID)] = Record{
 		LastFiredAt:  at.UTC(),
 		TriggerID:    triggerID,
-		AssetDID:     vehicleDID.String(),
+		AssetDID:     vehicleDID,
 		LastSnapshot: snapshot,
 	}
 	if metricName != "" {
 		s.metrics[MetricKey(vehicleDID, metricName)] = MetricRecord{
 			LastFiredAt:  at.UTC(),
-			AssetDID:     vehicleDID.String(),
+			AssetDID:     vehicleDID,
 			MetricName:   metricName,
 			LastSnapshot: snapshot,
 		}

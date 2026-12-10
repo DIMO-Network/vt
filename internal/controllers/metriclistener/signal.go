@@ -10,6 +10,7 @@ import (
 	"github.com/DIMO-Network/model-garage/pkg/vss"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
+	"github.com/DIMO-Network/vt/internal/did"
 	"github.com/DIMO-Network/vt/internal/services/triggerevaluator"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/signals"
@@ -25,9 +26,9 @@ func (m *MetricListener) HandleSignalPayload(ctx context.Context, payload []byte
 
 	sigs := vss.UnpackSignals(signalCE)
 
-	vehicleDID, err := cloudevent.DecodeERC721DID(signalCE.Subject)
-	if err != nil {
-		return fmt.Errorf("failed to decode ERC721DID from envelope: %w", err)
+	vehicleDID := signalCE.Subject
+	if !did.Valid(vehicleDID) {
+		return fmt.Errorf("signal subject %q is not a DID", vehicleDID)
 	}
 
 	var errs error
@@ -50,12 +51,12 @@ func inferSignalValueType(sig vss.Signal) string {
 	return signals.NumberType
 }
 
-func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal, vehicleDID cloudevent.ERC721DID) error {
+func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal, vehicleDID string) error {
 	// Subscriber check first. Most signals in the firehose have no matching
 	// webhook, so look that up before spending anything per-signal - the JSON
 	// marshal of the raw snapshot in particular is pure waste on a signal
 	// nobody subscribes to.
-	webhooks := m.webhookCache.GetWebhooks(vehicleDID.String(), triggersrepo.ServiceSignal, signals.VSSPrefix+sig.Data.Name)
+	webhooks := m.webhookCache.GetWebhooks(vehicleDID, triggersrepo.ServiceSignal, signals.VSSPrefix+sig.Data.Name)
 	if len(webhooks) == 0 {
 		return nil
 	}

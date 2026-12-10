@@ -35,7 +35,6 @@ import (
 	"github.com/DIMO-Network/vt/internal/db/models"
 	vtnats "github.com/DIMO-Network/vt/internal/nats"
 	"github.com/DIMO-Network/vt/internal/services/webhooksender"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
 )
@@ -76,7 +75,7 @@ type Sender interface {
 // StateRecorder persists the fire to distributed state after successful
 // delivery. RecordFire is called best-effort; errors are logged.
 type StateRecorder interface {
-	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID cloudevent.ERC721DID, at time.Time, snapshot json.RawMessage) error
+	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error
 }
 
 // AuditPublisher emits a record to the trigger-fired audit stream. The
@@ -84,7 +83,7 @@ type StateRecorder interface {
 // queue; the raw nats client implementation is OK for synchronous mode and
 // tests.
 type AuditPublisher interface {
-	PublishTriggerFired(ctx context.Context, devLicense string, record []byte) error
+	PublishTriggerFired(ctx context.Context, owner string, record []byte) error
 }
 
 // FailureRepo lets the dispatcher drive the circuit breaker. Reset on
@@ -100,7 +99,7 @@ type Job struct {
 	Payload    *cloudevent.CloudEvent[webhook.WebhookPayload]
 	Snapshot   json.RawMessage
 	MetricName string
-	VehicleDID cloudevent.ERC721DID
+	VehicleDID string
 }
 
 // FailureFlushInterval is how often the failure-count coalescer drains its
@@ -530,7 +529,7 @@ func (d *Dispatcher) publishAudit(j Job) {
 	if d.audit == nil {
 		return
 	}
-	devLicense := common.BytesToAddress(j.Trigger.DeveloperLicenseAddress).Hex()
+	owner := j.Trigger.OwnerDid
 	record, err := json.Marshal(j.Payload)
 	if err != nil {
 		d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("audit: marshal failed")
@@ -541,7 +540,7 @@ func (d *Dispatcher) publishAudit(j Job) {
 	// internally, observable via vt_audit_dropped_total.
 	bgCtx, cancel := context.WithTimeout(context.Background(), d.cfg.AuditTimeout)
 	defer cancel()
-	if err := d.audit.PublishTriggerFired(bgCtx, devLicense, record); err != nil {
+	if err := d.audit.PublishTriggerFired(bgCtx, owner, record); err != nil {
 		d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("audit publish failed")
 	}
 }

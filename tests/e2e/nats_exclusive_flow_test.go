@@ -7,19 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/app"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/services/triggerstate"
 	"github.com/DIMO-Network/vt/tests"
-	"github.com/ethereum/go-ethereum/common"
 	nc "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
@@ -37,12 +35,12 @@ func TestNATSExclusiveFlow(t *testing.T) {
 	natsServer := setupMockNATSServer(t)
 	t.Cleanup(func() { _ = natsServer.Close() })
 
-	devAddress := tests.RandomAddr(t)
+	devAddress := tests.RandomDID(t)
 	settingsCopy := tc.Settings
 
 	settingsCopy.NATS.Mode = "exclusive"
 	settingsCopy.NATS.URL = natsServer.URL()
-	suffix := devAddress.Hex()[2:10]
+	suffix := strings.TrimPrefix(devAddress, "did:dimo:")[:8]
 	settingsCopy.NATS.SignalsStream = "EX_SIGNALS_" + suffix
 	settingsCopy.NATS.EventsStream = "EX_EVENTS_" + suffix
 	settingsCopy.NATS.AuditStream = "EX_AUDIT_" + suffix
@@ -68,6 +66,9 @@ func TestNATSExclusiveFlow(t *testing.T) {
 	settingsCopy.NATS.MaxAckPending = 1000
 	settingsCopy.NATS.FetchBatch = 50
 	settingsCopy.NATS.TriggerStateTTL = time.Minute
+	// Short, so the revocation at the end of the test is seen without waiting
+	// out the production minute.
+	settingsCopy.GrantCacheTTL = 250 * time.Millisecond
 
 	servers, err := app.CreateServers(t.Context(), &settingsCopy, zerolog.New(os.Stdout))
 	require.NoError(t, err)
@@ -96,12 +97,7 @@ func TestNATSExclusiveFlow(t *testing.T) {
 	receiver := NewWebhookReceiver()
 	t.Cleanup(receiver.Close)
 
-	authToken, err := tc.Auth.CreateToken(t, devAddress)
-	require.NoError(t, err)
-	require.NoError(t, tc.Identity.SetRequestResponse(
-		fmt.Sprintf(`{"query":"\n\tquery($clientId: Address){\n\t\tdeveloperLicense(by: { clientId: $clientId }) {\n\t\t\tclientId\n\t\t}\n\t}","variables":{"clientId":"%s"}}`, devAddress.String()),
-		map[string]any{"data": map[string]any{"developerLicense": map[string]any{"clientId": devAddress.String()}}},
-	))
+	developer := tc.Auth.NewDeveloper(t, devAddress, tc.Settings.PublicURL)
 
 	regBody, _ := json.Marshal(webhook.RegisterWebhookRequest{
 		Service:           triggersrepo.ServiceSignal,
@@ -115,7 +111,7 @@ func TestNATSExclusiveFlow(t *testing.T) {
 	})
 	req, _ := newRequest(t.Context(), "POST", "/v1/webhooks", bytes.NewBuffer(regBody))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+authToken)
+	developer.Authorize(t, req)
 	resp, err := servers.Application.Test(req, -1)
 	require.NoError(t, err)
 	body, _ := io.ReadAll(resp.Body)
@@ -124,14 +120,10 @@ func TestNATSExclusiveFlow(t *testing.T) {
 	_ = json.Unmarshal(body, &regResp)
 	webhookID := regResp["id"].(string)
 
-	assetDid := cloudevent.ERC721DID{
-		ChainID:         137,
-		ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-		TokenID:         big.NewInt(99002),
-	}
-	tc.TokenExchange.SetAccessCheckReturn(devAddress.String(), true)
-	subReq, _ := newRequest(t.Context(), "POST", fmt.Sprintf("/v1/webhooks/%s/subscribe/%s", webhookID, assetDid.String()), nil)
-	subReq.Header.Set("Authorization", "Bearer "+authToken)
+	assetDid := "did:dimo:veh99002"
+	tc.OrgHost.SetAccess(devAddress, true)
+	subReq, _ := newRequest(t.Context(), "POST", fmt.Sprintf("/v1/webhooks/%s/subscribe/%s", webhookID, assetDid), nil)
+	developer.Authorize(t, subReq)
 	subResp, err := servers.Application.Test(subReq, -1)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, subResp.StatusCode)
@@ -187,7 +179,7 @@ func TestNATSExclusiveFlow(t *testing.T) {
 		if err := json.Unmarshal(entry.Value(), &rec); err != nil {
 			return false
 		}
-		return !rec.LastFiredAt.IsZero() && rec.TriggerID == webhookID && rec.AssetDID == assetDid.String() && len(rec.LastSnapshot) > 0
+		return !rec.LastFiredAt.IsZero() && rec.TriggerID == webhookID && rec.AssetDID == assetDid && len(rec.LastSnapshot) > 0
 	}, 5*time.Second, 100*time.Millisecond, "trigger state KV missing fire record")
 
 	// Verify signal_history KV captured the per-metric snapshot.
@@ -206,4 +198,26 @@ func TestNATSExclusiveFlow(t *testing.T) {
 		}
 		return rec.MetricName == "vss.speed" && len(rec.LastSnapshot) > 0
 	}, 5*time.Second, 100*time.Millisecond, "signal_history KV missing metric record")
+
+	// The grant is revoked. Once the cached answer has expired, the next
+	// reading is not delivered, and the vehicle is unsubscribed.
+	tc.OrgHost.SetAccess(devAddress, false)
+	time.Sleep(2 * settingsCopy.GrantCacheTTL)
+	publishSignal(t, js, assetDid, "speed", 55.0)
+
+	require.Eventually(t, func() bool {
+		listReq, err := newRequest(t.Context(), "GET", "/v1/webhooks/"+webhookID, nil)
+		if err != nil {
+			return false
+		}
+		developer.Authorize(t, listReq)
+		listResp, err := servers.Application.Test(listReq, -1)
+		if err != nil {
+			return false
+		}
+		defer listResp.Body.Close() //nolint:errcheck // fine for tests
+		listBody, err := io.ReadAll(listResp.Body)
+		return err == nil && listResp.StatusCode == http.StatusOK && !strings.Contains(string(listBody), assetDid)
+	}, 10*time.Second, 100*time.Millisecond, "the vehicle is still subscribed after the grant was revoked")
+	require.Len(t, receiver.GetReceivedCalls(), 1, "a reading was delivered after the grant was revoked")
 }

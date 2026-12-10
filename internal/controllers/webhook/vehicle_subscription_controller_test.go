@@ -5,51 +5,44 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/model-garage/pkg/vss"
+	"github.com/DIMO-Network/vt/internal/access"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/services/webhookcache"
 	"github.com/DIMO-Network/vt/tests"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
 type ControllerWithMocks struct {
-	controller        *VehicleSubscriptionController
-	mockRepo          *MockRepository
-	mockIdentityAPI   *MockIdentityClient
-	mockTokenExchange *MockTokenExchangeClient
-	mockCache         *MockWebhookCache
+	controller *VehicleSubscriptionController
+	mockRepo   *MockRepository
+	mockAccess *MockAccessChecker
+	mockCache  *MockWebhookCache
 }
 
 func NewVehicleSubscriptionControllerAndMocks(t *testing.T) ControllerWithMocks {
 	ctrl := gomock.NewController(t)
 	mockRepo := NewMockRepository(ctrl)
-	mockIdentityAPI := NewMockIdentityClient(ctrl)
-	mockTokenExchange := NewMockTokenExchangeClient(ctrl)
+	mockAccess := NewMockAccessChecker(ctrl)
 	mockCache := NewMockWebhookCache(ctrl)
 	subController := NewVehicleSubscriptionController(
 		mockRepo,
-		mockIdentityAPI,
-		mockTokenExchange,
+		mockAccess,
 		mockCache,
 	)
 	return ControllerWithMocks{
-		controller:        subController,
-		mockRepo:          mockRepo,
-		mockIdentityAPI:   mockIdentityAPI,
-		mockTokenExchange: mockTokenExchange,
-		mockCache:         mockCache,
+		controller: subController,
+		mockRepo:   mockRepo,
+		mockAccess: mockAccess,
+		mockCache:  mockCache,
 	}
 }
 
@@ -59,40 +52,36 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 	t.Run("successful assignment", func(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/:assetDID", testCtrl.controller.AssignVehicleToWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-		assetDid := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(12345),
-		}
+		assetDid := "did:dimo:veh12345"
 
 		// Mock owner check
 		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceSignal,
-				MetricName:              "vss.speed",
+				ID:         webhookID,
+				OwnerDid:   owner,
+				Service:    triggersrepo.ServiceSignal,
+				MetricName: "vss.speed",
 			}, nil).
 			Times(1)
 
 		// Mock permission check
-		testCtrl.mockTokenExchange.EXPECT().
-			HasVehiclePermissions(gomock.Any(), assetDid, devLicense, []string{
-				"privilege:GetNonLocationHistory",
-			}).
-			Return(true, nil).
+		testCtrl.mockAccess.EXPECT().
+			Check(gomock.Any(), owner, assetDid, []string{
+				"telemetry:read",
+			}, gomock.Any()).
+			Return(access.Allowed, nil).
 			Times(1)
 
 		// Mock subscription creation
 		expectedSubscription := &models.VehicleSubscription{
 			TriggerID: webhookID,
-			AssetDid:  assetDid.String(),
+			AssetDid:  assetDid,
 		}
 		testCtrl.mockRepo.EXPECT().
 			CreateVehicleSubscription(gomock.Any(), assetDid, webhookID).
@@ -102,7 +91,7 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 		testCtrl.mockCache.EXPECT().
 			ScheduleRefresh(gomock.Any()).
 			Times(1)
-		path, err := url.JoinPath("/webhooks", webhookID, "subscribe", assetDid.String())
+		path, err := url.JoinPath("/webhooks", webhookID, "subscribe", assetDid)
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, path, nil)
 
@@ -121,40 +110,36 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 	t.Run("successful assignment with encoded assetDID", func(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/:assetDID", testCtrl.controller.AssignVehicleToWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-		assetDid := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(12345),
-		}
+		assetDid := "did:dimo:veh12345"
 
 		// Mock owner check
 		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceSignal,
-				MetricName:              vss.FieldCurrentLocationCoordinates,
+				ID:         webhookID,
+				OwnerDid:   owner,
+				Service:    triggersrepo.ServiceSignal,
+				MetricName: vss.FieldCurrentLocationCoordinates,
 			}, nil).
 			Times(1)
 
 		// Mock permission check
-		testCtrl.mockTokenExchange.EXPECT().
-			HasVehiclePermissions(gomock.Any(), assetDid, devLicense, []string{
-				"privilege:GetLocationHistory",
-			}).
-			Return(true, nil).
+		testCtrl.mockAccess.EXPECT().
+			Check(gomock.Any(), owner, assetDid, []string{
+				"location:precise",
+			}, gomock.Any()).
+			Return(access.Allowed, nil).
 			Times(1)
 
 		// Mock subscription creation
 		expectedSubscription := &models.VehicleSubscription{
 			TriggerID: webhookID,
-			AssetDid:  assetDid.String(),
+			AssetDid:  assetDid,
 		}
 		testCtrl.mockRepo.EXPECT().
 			CreateVehicleSubscription(gomock.Any(), assetDid, webhookID).
@@ -164,7 +149,7 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 		testCtrl.mockCache.EXPECT().
 			ScheduleRefresh(gomock.Any()).
 			Times(1)
-		path, err := url.JoinPath("/webhooks", webhookID, "subscribe", url.PathEscape(assetDid.String()))
+		path, err := url.JoinPath("/webhooks", webhookID, "subscribe", url.PathEscape(assetDid))
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, path, nil)
 
@@ -182,8 +167,8 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 	t.Run("invalid webhook ID", func(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/:assetDID", testCtrl.controller.AssignVehicleToWebhook)
 		req := httptest.NewRequest(http.MethodPost, "/webhooks/invalid-uuid/subscribe/did:erc721:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:12345", nil)
 
@@ -198,20 +183,18 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 		ctrl := gomock.NewController(t)
 
 		mockRepo := NewMockRepository(ctrl)
-		mockIdentityAPI := NewMockIdentityClient(ctrl)
-		mockTokenExchange := NewMockTokenExchangeClient(ctrl)
+		mockAccess := NewMockAccessChecker(ctrl)
 		mockCache := &webhookcache.WebhookCache{}
 
 		controller := NewVehicleSubscriptionController(
 			mockRepo,
-			mockIdentityAPI,
-			mockTokenExchange,
+			mockAccess,
 			mockCache,
 		)
 
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/:assetDID", controller.AssignVehicleToWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
@@ -229,35 +212,29 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 		ctrl := gomock.NewController(t)
 
 		mockRepo := NewMockRepository(ctrl)
-		mockIdentityAPI := NewMockIdentityClient(ctrl)
-		mockTokenExchange := NewMockTokenExchangeClient(ctrl)
+		mockAccess := NewMockAccessChecker(ctrl)
 		mockCache := &webhookcache.WebhookCache{}
 
 		controller := NewVehicleSubscriptionController(
 			mockRepo,
-			mockIdentityAPI,
-			mockTokenExchange,
+			mockAccess,
 			mockCache,
 		)
 
 		app := newApp()
-		devLicense := common.HexToAddress("0x1234567890abcdef")
-		app.Use(tokenInjector(devLicense))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/:assetDID", controller.AssignVehicleToWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-		assetDid := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(12345),
-		}
+		assetDid := "did:dimo:veh12345"
 
 		mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(nil, sql.ErrNoRows).
 			Times(1)
 
-		req := httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookID+"/subscribe/"+assetDid.String(), nil)
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookID+"/subscribe/"+assetDid, nil)
 
 		resp, err := app.Test(req)
 		require.NoError(t, err)
@@ -270,50 +247,44 @@ func TestVehicleSubscriptionController_AssignVehicleToWebhook(t *testing.T) {
 		ctrl := gomock.NewController(t)
 
 		mockRepo := NewMockRepository(ctrl)
-		mockIdentityAPI := NewMockIdentityClient(ctrl)
-		mockTokenExchange := NewMockTokenExchangeClient(ctrl)
+		mockAccess := NewMockAccessChecker(ctrl)
 		mockCache := &webhookcache.WebhookCache{}
 
 		controller := NewVehicleSubscriptionController(
 			mockRepo,
-			mockIdentityAPI,
-			mockTokenExchange,
+			mockAccess,
 			mockCache,
 		)
 
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/:assetDID", controller.AssignVehicleToWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-		assetDid := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(12345),
-		}
+		assetDid := "did:dimo:veh12345"
 
 		// Mock owner check
 		mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceEvent,
-				MetricName:              "behavior.harshBraking",
+				ID:         webhookID,
+				OwnerDid:   owner,
+				Service:    triggersrepo.ServiceEvent,
+				MetricName: "behavior.harshBraking",
 			}, nil).
 			Times(1)
 
 		// Mock permission check - return false for insufficient permissions
-		mockTokenExchange.EXPECT().
-			HasVehiclePermissions(gomock.Any(), assetDid, devLicense, []string{
-				"privilege:GetNonLocationHistory",
-				"privilege:GetLocationHistory",
-			}).
-			Return(false, nil).
+		mockAccess.EXPECT().
+			Check(gomock.Any(), owner, assetDid, []string{
+				"telemetry:read",
+				"location:precise",
+			}, gomock.Any()).
+			Return(access.Denied, nil).
 			Times(1)
 
-		req := httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookID+"/subscribe/"+assetDid.String(), nil)
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookID+"/subscribe/"+assetDid, nil)
 
 		resp, err := app.Test(req)
 		require.NoError(t, err)
@@ -330,22 +301,14 @@ func TestVehicleSubscriptionController_SubscribeVehiclesFromList(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/list", testCtrl.controller.SubscribeVehiclesFromList)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-		assetDIDs := []cloudevent.ERC721DID{
-			{
-				ChainID:         137,
-				ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-				TokenID:         big.NewInt(12345),
-			},
-			{
-				ChainID:         137,
-				ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-				TokenID:         big.NewInt(67890),
-			},
+		assetDIDs := []string{
+			"did:dimo:veh12345",
+			"did:dimo:veh67890",
 		}
 
 		payload := VehicleListRequest{
@@ -354,22 +317,22 @@ func TestVehicleSubscriptionController_SubscribeVehiclesFromList(t *testing.T) {
 
 		// Mock owner check
 		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceSignal,
-				MetricName:              "vss.speed",
+				ID:         webhookID,
+				OwnerDid:   owner,
+				Service:    triggersrepo.ServiceSignal,
+				MetricName: "vss.speed",
 			}, nil).
 			Times(1)
 
 		// Mock permission checks for both vehicles
 		for _, assetDid := range assetDIDs {
-			testCtrl.mockTokenExchange.EXPECT().
-				HasVehiclePermissions(gomock.Any(), assetDid, devLicense, []string{
-					"privilege:GetNonLocationHistory",
-				}).
-				Return(true, nil).
+			testCtrl.mockAccess.EXPECT().
+				Check(gomock.Any(), owner, assetDid, []string{
+					"telemetry:read",
+				}, gomock.Any()).
+				Return(access.Allowed, nil).
 				Times(1)
 		}
 
@@ -377,7 +340,7 @@ func TestVehicleSubscriptionController_SubscribeVehiclesFromList(t *testing.T) {
 		for _, assetDid := range assetDIDs {
 			expectedSubscription := &models.VehicleSubscription{
 				TriggerID: webhookID,
-				AssetDid:  assetDid.String(),
+				AssetDid:  assetDid,
 			}
 			testCtrl.mockRepo.EXPECT().
 				CreateVehicleSubscription(gomock.Any(), assetDid, webhookID).
@@ -409,8 +372,8 @@ func TestVehicleSubscriptionController_SubscribeVehiclesFromList(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Post("/webhooks/:webhookId/subscribe/list", testCtrl.controller.SubscribeVehiclesFromList)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
@@ -433,25 +396,21 @@ func TestVehicleSubscriptionController_RemoveVehicleFromWebhook(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Delete("/webhooks/:webhookId/unsubscribe/:assetDID", testCtrl.controller.RemoveVehicleFromWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-		assetDid := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(12345),
-		}
+		assetDid := "did:dimo:veh12345"
 
 		// Mock owner check
 		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceSignal,
-				MetricName:              "vss.speed",
+				ID:         webhookID,
+				OwnerDid:   owner,
+				Service:    triggersrepo.ServiceSignal,
+				MetricName: "vss.speed",
 			}, nil).
 			Times(1)
 
@@ -465,7 +424,7 @@ func TestVehicleSubscriptionController_RemoveVehicleFromWebhook(t *testing.T) {
 			ScheduleRefresh(gomock.Any()).
 			Times(1)
 
-		req := httptest.NewRequest(http.MethodDelete, "/webhooks/"+webhookID+"/unsubscribe/"+assetDid.String(), nil)
+		req := httptest.NewRequest(http.MethodDelete, "/webhooks/"+webhookID+"/unsubscribe/"+assetDid, nil)
 
 		resp, err := app.Test(req)
 		require.NoError(t, err)
@@ -480,145 +439,26 @@ func TestVehicleSubscriptionController_RemoveVehicleFromWebhook(t *testing.T) {
 	})
 }
 
-func TestVehicleSubscriptionController_SubscribeAllVehiclesToWebhook(t *testing.T) {
-	t.Parallel()
-
-	t.Run("successful subscription to all vehicles", func(t *testing.T) {
-		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
-
-		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
-		app.Post("/webhooks/:webhookId/subscribe/all", testCtrl.controller.SubscribeAllVehiclesToWebhook)
-
-		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-		assetDIDs := []cloudevent.ERC721DID{
-			{
-				ChainID:         137,
-				ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-				TokenID:         big.NewInt(12345),
-			},
-			{
-				ChainID:         137,
-				ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-				TokenID:         big.NewInt(67890),
-			},
-		}
-
-		// Mock owner check
-		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
-			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceEvent,
-				MetricName:              "behavior.harshBraking",
-			}, nil).
-			Times(1)
-
-		// Mock getting shared vehicles
-		testCtrl.mockIdentityAPI.EXPECT().
-			GetSharedVehicles(gomock.Any(), devLicense.Bytes()).
-			Return(assetDIDs, nil).
-			Times(1)
-
-		// Mock permission checks for both vehicles
-		for _, assetDid := range assetDIDs {
-			testCtrl.mockTokenExchange.EXPECT().
-				HasVehiclePermissions(gomock.Any(), assetDid, devLicense, []string{
-					"privilege:GetNonLocationHistory",
-					"privilege:GetLocationHistory",
-				}).
-				Return(true, nil).
-				Times(1)
-		}
-
-		// Mock subscription creation for both vehicles
-		for _, assetDid := range assetDIDs {
-			expectedSubscription := &models.VehicleSubscription{
-				TriggerID: webhookID,
-				AssetDid:  assetDid.String(),
-			}
-			testCtrl.mockRepo.EXPECT().
-				CreateVehicleSubscription(gomock.Any(), assetDid, webhookID).
-				Return(expectedSubscription, nil).
-				Times(1)
-		}
-		testCtrl.mockCache.EXPECT().
-			ScheduleRefresh(gomock.Any()).
-			Times(1)
-
-		req := httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookID+"/subscribe/all", nil)
-
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-		defer resp.Body.Close() //nolint:errcheck // fine for tests
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var response GenericResponse
-		err = json.NewDecoder(resp.Body).Decode(&response)
-		require.NoError(t, err)
-		assert.Equal(t, "Subscribed 2 assets", response.Message)
-	})
-
-	t.Run("identity API error", func(t *testing.T) {
-		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
-
-		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
-		app.Post("/webhooks/:webhookId/subscribe/all", testCtrl.controller.SubscribeAllVehiclesToWebhook)
-
-		webhookID := "550e8400-e29b-41d4-a716-446655440000"
-
-		// Mock owner check
-		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
-			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceSignal,
-				MetricName:              "vss.speed",
-			}, nil).
-			Times(1)
-
-		// Mock getting shared vehicles - return error
-		testCtrl.mockIdentityAPI.EXPECT().
-			GetSharedVehicles(gomock.Any(), devLicense.Bytes()).
-			Return(nil, errors.New("identity API error")).
-			Times(1)
-
-		req := httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookID+"/subscribe/all", nil)
-
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-		defer resp.Body.Close() //nolint:errcheck // fine for tests
-
-		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-	})
-}
-
 func TestVehicleSubscriptionController_UnsubscribeAllVehiclesFromWebhook(t *testing.T) {
 	t.Parallel()
 
 	t.Run("successful unsubscription", func(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Delete("/webhooks/:webhookId/unsubscribe/all", testCtrl.controller.UnsubscribeAllVehiclesFromWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
 
 		// Mock owner check
 		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceSignal,
-				MetricName:              "vss.speed",
+				ID:         webhookID,
+				OwnerDid:   owner,
+				Service:    triggersrepo.ServiceSignal,
+				MetricName: "vss.speed",
 			}, nil).
 			Times(1)
 
@@ -654,33 +494,29 @@ func TestVehicleSubscriptionController_ListSubscriptions(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Get("/webhooks/vehicles/:assetDID", testCtrl.controller.ListSubscriptions)
 
-		assetDid := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(12345),
-		}
+		assetDid := "did:dimo:veh12345"
 
 		subscriptions := []*models.VehicleSubscription{
 			{
 				TriggerID: "webhook-1",
-				AssetDid:  assetDid.String(),
+				AssetDid:  assetDid,
 			},
 			{
 				TriggerID: "webhook-2",
-				AssetDid:  assetDid.String(),
+				AssetDid:  assetDid,
 			},
 		}
 
 		testCtrl.mockRepo.EXPECT().
-			GetVehicleSubscriptionsByVehicleAndDeveloperLicense(gomock.Any(), assetDid, devLicense).
+			GetVehicleSubscriptionsByVehicleAndOwner(gomock.Any(), assetDid, owner).
 			Return(subscriptions, nil).
 			Times(1)
 
-		req := httptest.NewRequest(http.MethodGet, "/webhooks/vehicles/"+assetDid.String(), nil)
+		req := httptest.NewRequest(http.MethodGet, "/webhooks/vehicles/"+assetDid, nil)
 
 		resp, err := app.Test(req)
 		require.NoError(t, err)
@@ -704,41 +540,33 @@ func TestVehicleSubscriptionController_ListVehiclesForWebhook(t *testing.T) {
 		testCtrl := NewVehicleSubscriptionControllerAndMocks(t)
 
 		app := newApp()
-		devLicense := tests.RandomAddr(t)
-		app.Use(tokenInjector(devLicense))
+		owner := tests.RandomDID(t)
+		app.Use(tokenInjector(owner))
 		app.Get("/webhooks/:webhookId", testCtrl.controller.ListVehiclesForWebhook)
 
 		webhookID := "550e8400-e29b-41d4-a716-446655440000"
 
-		assetDid1 := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(12345),
-		}
-		assetDid2 := cloudevent.ERC721DID{
-			ChainID:         137,
-			ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-			TokenID:         big.NewInt(67890),
-		}
+		assetDid1 := "did:dimo:veh12345"
+		assetDid2 := "did:dimo:veh67890"
 		subscriptions := []*models.VehicleSubscription{
 			{
 				TriggerID: webhookID,
-				AssetDid:  assetDid1.String(),
+				AssetDid:  assetDid1,
 			},
 			{
 				TriggerID: webhookID,
-				AssetDid:  assetDid2.String(),
+				AssetDid:  assetDid2,
 			},
 		}
 
 		// Mock owner check
 		testCtrl.mockRepo.EXPECT().
-			GetTriggerByIDAndDeveloperLicense(gomock.Any(), webhookID, devLicense).
+			GetTriggerByIDAndOwner(gomock.Any(), webhookID, owner).
 			Return(&models.Trigger{
-				ID:                      webhookID,
-				DeveloperLicenseAddress: devLicense.Bytes(),
-				Service:                 triggersrepo.ServiceSignal,
-				MetricName:              "vss.speed",
+				ID:         webhookID,
+				OwnerDid:   owner,
+				Service:    triggersrepo.ServiceSignal,
+				MetricName: "vss.speed",
 			}, nil).
 			Times(1)
 
@@ -759,7 +587,7 @@ func TestVehicleSubscriptionController_ListVehiclesForWebhook(t *testing.T) {
 		err = json.NewDecoder(resp.Body).Decode(&vehicleIDs)
 		require.NoError(t, err)
 		assert.Len(t, vehicleIDs, 2)
-		assert.Contains(t, vehicleIDs, assetDid1.String())
-		assert.Contains(t, vehicleIDs, assetDid2.String())
+		assert.Contains(t, vehicleIDs, assetDid1)
+		assert.Contains(t, vehicleIDs, assetDid2)
 	})
 }

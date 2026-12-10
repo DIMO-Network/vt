@@ -12,86 +12,47 @@ package webhook
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
-	cloudevent "github.com/DIMO-Network/cloudevent"
-	common "github.com/ethereum/go-ethereum/common"
+	access "github.com/DIMO-Network/vt/internal/access"
 	gomock "go.uber.org/mock/gomock"
 )
 
-// MockIdentityClient is a mock of IdentityClient interface.
-type MockIdentityClient struct {
+// MockAccessChecker is a mock of AccessChecker interface.
+type MockAccessChecker struct {
 	ctrl     *gomock.Controller
-	recorder *MockIdentityClientMockRecorder
+	recorder *MockAccessCheckerMockRecorder
 	isgomock struct{}
 }
 
-// MockIdentityClientMockRecorder is the mock recorder for MockIdentityClient.
-type MockIdentityClientMockRecorder struct {
-	mock *MockIdentityClient
+// MockAccessCheckerMockRecorder is the mock recorder for MockAccessChecker.
+type MockAccessCheckerMockRecorder struct {
+	mock *MockAccessChecker
 }
 
-// NewMockIdentityClient creates a new mock instance.
-func NewMockIdentityClient(ctrl *gomock.Controller) *MockIdentityClient {
-	mock := &MockIdentityClient{ctrl: ctrl}
-	mock.recorder = &MockIdentityClientMockRecorder{mock}
+// NewMockAccessChecker creates a new mock instance.
+func NewMockAccessChecker(ctrl *gomock.Controller) *MockAccessChecker {
+	mock := &MockAccessChecker{ctrl: ctrl}
+	mock.recorder = &MockAccessCheckerMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockIdentityClient) EXPECT() *MockIdentityClientMockRecorder {
+func (m *MockAccessChecker) EXPECT() *MockAccessCheckerMockRecorder {
 	return m.recorder
 }
 
-// GetSharedVehicles mocks base method.
-func (m *MockIdentityClient) GetSharedVehicles(ctx context.Context, developerLicense []byte) ([]cloudevent.ERC721DID, error) {
+// Check mocks base method.
+func (m *MockAccessChecker) Check(ctx context.Context, owner, vehicleDID string, abilities []string, at time.Time) (access.Decision, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetSharedVehicles", ctx, developerLicense)
-	ret0, _ := ret[0].([]cloudevent.ERC721DID)
+	ret := m.ctrl.Call(m, "Check", ctx, owner, vehicleDID, abilities, at)
+	ret0, _ := ret[0].(access.Decision)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetSharedVehicles indicates an expected call of GetSharedVehicles.
-func (mr *MockIdentityClientMockRecorder) GetSharedVehicles(ctx, developerLicense any) *gomock.Call {
+// Check indicates an expected call of Check.
+func (mr *MockAccessCheckerMockRecorder) Check(ctx, owner, vehicleDID, abilities, at any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSharedVehicles", reflect.TypeOf((*MockIdentityClient)(nil).GetSharedVehicles), ctx, developerLicense)
-}
-
-// MockTokenExchangeClient is a mock of TokenExchangeClient interface.
-type MockTokenExchangeClient struct {
-	ctrl     *gomock.Controller
-	recorder *MockTokenExchangeClientMockRecorder
-	isgomock struct{}
-}
-
-// MockTokenExchangeClientMockRecorder is the mock recorder for MockTokenExchangeClient.
-type MockTokenExchangeClientMockRecorder struct {
-	mock *MockTokenExchangeClient
-}
-
-// NewMockTokenExchangeClient creates a new mock instance.
-func NewMockTokenExchangeClient(ctrl *gomock.Controller) *MockTokenExchangeClient {
-	mock := &MockTokenExchangeClient{ctrl: ctrl}
-	mock.recorder = &MockTokenExchangeClientMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockTokenExchangeClient) EXPECT() *MockTokenExchangeClientMockRecorder {
-	return m.recorder
-}
-
-// HasVehiclePermissions mocks base method.
-func (m *MockTokenExchangeClient) HasVehiclePermissions(ctx context.Context, assetDid cloudevent.ERC721DID, developerLicense common.Address, permissions []string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "HasVehiclePermissions", ctx, assetDid, developerLicense, permissions)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// HasVehiclePermissions indicates an expected call of HasVehiclePermissions.
-func (mr *MockTokenExchangeClientMockRecorder) HasVehiclePermissions(ctx, assetDid, developerLicense, permissions any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasVehiclePermissions", reflect.TypeOf((*MockTokenExchangeClient)(nil).HasVehiclePermissions), ctx, assetDid, developerLicense, permissions)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Check", reflect.TypeOf((*MockAccessChecker)(nil).Check), ctx, owner, vehicleDID, abilities, at)
 }

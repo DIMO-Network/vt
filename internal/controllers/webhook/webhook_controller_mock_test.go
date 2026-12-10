@@ -13,11 +13,9 @@ import (
 	context "context"
 	reflect "reflect"
 
-	cloudevent "github.com/DIMO-Network/cloudevent"
 	models "github.com/DIMO-Network/vt/internal/db/models"
 	configaudit "github.com/DIMO-Network/vt/internal/services/configaudit"
 	triggersrepo "github.com/DIMO-Network/vt/internal/services/triggersrepo"
-	common "github.com/ethereum/go-ethereum/common"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -61,7 +59,7 @@ func (mr *MockRepositoryMockRecorder) CreateTrigger(ctx, req any) *gomock.Call {
 }
 
 // CreateVehicleSubscription mocks base method.
-func (m *MockRepository) CreateVehicleSubscription(ctx context.Context, assetDID cloudevent.ERC721DID, triggerID string) (*models.VehicleSubscription, error) {
+func (m *MockRepository) CreateVehicleSubscription(ctx context.Context, assetDID, triggerID string) (*models.VehicleSubscription, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateVehicleSubscription", ctx, assetDID, triggerID)
 	ret0, _ := ret[0].(*models.VehicleSubscription)
@@ -91,21 +89,21 @@ func (mr *MockRepositoryMockRecorder) DeleteAllVehicleSubscriptionsForTrigger(ct
 }
 
 // DeleteTrigger mocks base method.
-func (m *MockRepository) DeleteTrigger(ctx context.Context, triggerID string, developerLicense common.Address) error {
+func (m *MockRepository) DeleteTrigger(ctx context.Context, triggerID, owner string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteTrigger", ctx, triggerID, developerLicense)
+	ret := m.ctrl.Call(m, "DeleteTrigger", ctx, triggerID, owner)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteTrigger indicates an expected call of DeleteTrigger.
-func (mr *MockRepositoryMockRecorder) DeleteTrigger(ctx, triggerID, developerLicense any) *gomock.Call {
+func (mr *MockRepositoryMockRecorder) DeleteTrigger(ctx, triggerID, owner any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTrigger", reflect.TypeOf((*MockRepository)(nil).DeleteTrigger), ctx, triggerID, developerLicense)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTrigger", reflect.TypeOf((*MockRepository)(nil).DeleteTrigger), ctx, triggerID, owner)
 }
 
 // DeleteVehicleSubscription mocks base method.
-func (m *MockRepository) DeleteVehicleSubscription(ctx context.Context, triggerID string, assetDID cloudevent.ERC721DID) (int64, error) {
+func (m *MockRepository) DeleteVehicleSubscription(ctx context.Context, triggerID, assetDID string) (int64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "DeleteVehicleSubscription", ctx, triggerID, assetDID)
 	ret0, _ := ret[0].(int64)
@@ -119,34 +117,34 @@ func (mr *MockRepositoryMockRecorder) DeleteVehicleSubscription(ctx, triggerID, 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteVehicleSubscription", reflect.TypeOf((*MockRepository)(nil).DeleteVehicleSubscription), ctx, triggerID, assetDID)
 }
 
-// GetTriggerByIDAndDeveloperLicense mocks base method.
-func (m *MockRepository) GetTriggerByIDAndDeveloperLicense(ctx context.Context, triggerID string, developerLicense common.Address) (*models.Trigger, error) {
+// GetTriggerByIDAndOwner mocks base method.
+func (m *MockRepository) GetTriggerByIDAndOwner(ctx context.Context, triggerID, owner string) (*models.Trigger, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTriggerByIDAndDeveloperLicense", ctx, triggerID, developerLicense)
+	ret := m.ctrl.Call(m, "GetTriggerByIDAndOwner", ctx, triggerID, owner)
 	ret0, _ := ret[0].(*models.Trigger)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetTriggerByIDAndDeveloperLicense indicates an expected call of GetTriggerByIDAndDeveloperLicense.
-func (mr *MockRepositoryMockRecorder) GetTriggerByIDAndDeveloperLicense(ctx, triggerID, developerLicense any) *gomock.Call {
+// GetTriggerByIDAndOwner indicates an expected call of GetTriggerByIDAndOwner.
+func (mr *MockRepositoryMockRecorder) GetTriggerByIDAndOwner(ctx, triggerID, owner any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTriggerByIDAndDeveloperLicense", reflect.TypeOf((*MockRepository)(nil).GetTriggerByIDAndDeveloperLicense), ctx, triggerID, developerLicense)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTriggerByIDAndOwner", reflect.TypeOf((*MockRepository)(nil).GetTriggerByIDAndOwner), ctx, triggerID, owner)
 }
 
-// GetTriggersByDeveloperLicense mocks base method.
-func (m *MockRepository) GetTriggersByDeveloperLicense(ctx context.Context, developerLicense common.Address) ([]*models.Trigger, error) {
+// GetTriggersByOwner mocks base method.
+func (m *MockRepository) GetTriggersByOwner(ctx context.Context, owner string) ([]*models.Trigger, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTriggersByDeveloperLicense", ctx, developerLicense)
+	ret := m.ctrl.Call(m, "GetTriggersByOwner", ctx, owner)
 	ret0, _ := ret[0].([]*models.Trigger)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetTriggersByDeveloperLicense indicates an expected call of GetTriggersByDeveloperLicense.
-func (mr *MockRepositoryMockRecorder) GetTriggersByDeveloperLicense(ctx, developerLicense any) *gomock.Call {
+// GetTriggersByOwner indicates an expected call of GetTriggersByOwner.
+func (mr *MockRepositoryMockRecorder) GetTriggersByOwner(ctx, owner any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTriggersByDeveloperLicense", reflect.TypeOf((*MockRepository)(nil).GetTriggersByDeveloperLicense), ctx, developerLicense)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTriggersByOwner", reflect.TypeOf((*MockRepository)(nil).GetTriggersByOwner), ctx, owner)
 }
 
 // GetVehicleSubscriptionsByTriggerID mocks base method.
@@ -164,34 +162,34 @@ func (mr *MockRepositoryMockRecorder) GetVehicleSubscriptionsByTriggerID(ctx, tr
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVehicleSubscriptionsByTriggerID", reflect.TypeOf((*MockRepository)(nil).GetVehicleSubscriptionsByTriggerID), ctx, triggerID)
 }
 
-// GetVehicleSubscriptionsByVehicleAndDeveloperLicense mocks base method.
-func (m *MockRepository) GetVehicleSubscriptionsByVehicleAndDeveloperLicense(ctx context.Context, assetDID cloudevent.ERC721DID, developerLicense common.Address) ([]*models.VehicleSubscription, error) {
+// GetVehicleSubscriptionsByVehicleAndOwner mocks base method.
+func (m *MockRepository) GetVehicleSubscriptionsByVehicleAndOwner(ctx context.Context, assetDID, owner string) ([]*models.VehicleSubscription, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetVehicleSubscriptionsByVehicleAndDeveloperLicense", ctx, assetDID, developerLicense)
+	ret := m.ctrl.Call(m, "GetVehicleSubscriptionsByVehicleAndOwner", ctx, assetDID, owner)
 	ret0, _ := ret[0].([]*models.VehicleSubscription)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetVehicleSubscriptionsByVehicleAndDeveloperLicense indicates an expected call of GetVehicleSubscriptionsByVehicleAndDeveloperLicense.
-func (mr *MockRepositoryMockRecorder) GetVehicleSubscriptionsByVehicleAndDeveloperLicense(ctx, assetDID, developerLicense any) *gomock.Call {
+// GetVehicleSubscriptionsByVehicleAndOwner indicates an expected call of GetVehicleSubscriptionsByVehicleAndOwner.
+func (mr *MockRepositoryMockRecorder) GetVehicleSubscriptionsByVehicleAndOwner(ctx, assetDID, owner any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVehicleSubscriptionsByVehicleAndDeveloperLicense", reflect.TypeOf((*MockRepository)(nil).GetVehicleSubscriptionsByVehicleAndDeveloperLicense), ctx, assetDID, developerLicense)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVehicleSubscriptionsByVehicleAndOwner", reflect.TypeOf((*MockRepository)(nil).GetVehicleSubscriptionsByVehicleAndOwner), ctx, assetDID, owner)
 }
 
 // RotateSigningSecret mocks base method.
-func (m *MockRepository) RotateSigningSecret(ctx context.Context, triggerID string, developerLicense common.Address) (string, error) {
+func (m *MockRepository) RotateSigningSecret(ctx context.Context, triggerID, owner string) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RotateSigningSecret", ctx, triggerID, developerLicense)
+	ret := m.ctrl.Call(m, "RotateSigningSecret", ctx, triggerID, owner)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // RotateSigningSecret indicates an expected call of RotateSigningSecret.
-func (mr *MockRepositoryMockRecorder) RotateSigningSecret(ctx, triggerID, developerLicense any) *gomock.Call {
+func (mr *MockRepositoryMockRecorder) RotateSigningSecret(ctx, triggerID, owner any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RotateSigningSecret", reflect.TypeOf((*MockRepository)(nil).RotateSigningSecret), ctx, triggerID, developerLicense)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RotateSigningSecret", reflect.TypeOf((*MockRepository)(nil).RotateSigningSecret), ctx, triggerID, owner)
 }
 
 // UpdateTrigger mocks base method.

@@ -7,19 +7,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/server-garage/pkg/richerrors"
 	"github.com/DIMO-Network/vt/internal/db/migrations"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/aarondl/sqlboiler/v4/boil"
 	"github.com/aarondl/sqlboiler/v4/queries/qm"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/lib/pq"
 )
 
 // CreateVehicleSubscription creates a new vehicle subscription.
-func (r *Repository) CreateVehicleSubscription(ctx context.Context, assetDid cloudevent.ERC721DID, triggerID string) (*models.VehicleSubscription, error) {
-	if assetDid == (cloudevent.ERC721DID{}) {
+func (r *Repository) CreateVehicleSubscription(ctx context.Context, assetDid string, triggerID string) (*models.VehicleSubscription, error) {
+	if assetDid == "" {
 		return nil, richerrors.Error{
 			ExternalMsg: "Asset DID is required",
 			Err:         ValidationError,
@@ -35,7 +33,7 @@ func (r *Repository) CreateVehicleSubscription(ctx context.Context, assetDid clo
 	}
 
 	subscription := &models.VehicleSubscription{
-		AssetDid:  assetDid.String(),
+		AssetDid:  assetDid,
 		TriggerID: triggerID,
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
@@ -86,17 +84,17 @@ func (r *Repository) GetVehicleSubscriptionsByTriggerID(ctx context.Context, tri
 	return subscriptions, nil
 }
 
-// GetVehicleSubscriptionsByVehicleAndDeveloperLicense retrieves all
-// subscriptions for trigger IDs owned by developerLicenseAddress.
-func (r *Repository) GetVehicleSubscriptionsByVehicleAndDeveloperLicense(ctx context.Context, assetDid cloudevent.ERC721DID, developerLicenseAddress common.Address) ([]*models.VehicleSubscription, error) {
-	if developerLicenseAddress == (common.Address{}) {
+// GetVehicleSubscriptionsByVehicleAndOwner retrieves all
+// subscriptions for trigger IDs owned by owner.
+func (r *Repository) GetVehicleSubscriptionsByVehicleAndOwner(ctx context.Context, assetDid string, owner string) ([]*models.VehicleSubscription, error) {
+	if owner == "" {
 		return nil, richerrors.Error{
-			ExternalMsg: "Developer license address is required",
+			ExternalMsg: "Webhook owner is required",
 			Err:         ValidationError,
 			Code:        http.StatusBadRequest,
 		}
 	}
-	if assetDid == (cloudevent.ERC721DID{}) {
+	if assetDid == "" {
 		return nil, richerrors.Error{
 			ExternalMsg: "Asset DID is required",
 			Err:         ValidationError,
@@ -104,7 +102,7 @@ func (r *Repository) GetVehicleSubscriptionsByVehicleAndDeveloperLicense(ctx con
 		}
 	}
 	subscriptions, err := models.VehicleSubscriptions(
-		models.VehicleSubscriptionWhere.AssetDid.EQ(assetDid.String()),
+		models.VehicleSubscriptionWhere.AssetDid.EQ(assetDid),
 		qm.InnerJoin(fmt.Sprintf("%s.%s on %s = %s",
 			migrations.SchemaName,
 			models.TableNames.Triggers,
@@ -112,8 +110,8 @@ func (r *Repository) GetVehicleSubscriptionsByVehicleAndDeveloperLicense(ctx con
 			models.VehicleSubscriptionTableColumns.TriggerID,
 		)),
 		qm.Where(fmt.Sprintf("%s = ?",
-			models.TriggerTableColumns.DeveloperLicenseAddress,
-		), developerLicenseAddress.Bytes()),
+			models.TriggerTableColumns.OwnerDid,
+		), owner),
 		qm.Where(fmt.Sprintf("%s != ?", models.TriggerTableColumns.Status), StatusDeleted),
 	).All(ctx, r.db)
 
@@ -129,7 +127,7 @@ func (r *Repository) GetVehicleSubscriptionsByVehicleAndDeveloperLicense(ctx con
 }
 
 // DeleteVehicleSubscription deletes a specific vehicle subscription.
-func (r *Repository) DeleteVehicleSubscription(ctx context.Context, triggerID string, assetDid cloudevent.ERC721DID) (int64, error) {
+func (r *Repository) DeleteVehicleSubscription(ctx context.Context, triggerID string, assetDid string) (int64, error) {
 	if triggerID == "" {
 		return 0, richerrors.Error{
 			ExternalMsg: "Trigger id is required",
@@ -137,7 +135,7 @@ func (r *Repository) DeleteVehicleSubscription(ctx context.Context, triggerID st
 			Code:        http.StatusBadRequest,
 		}
 	}
-	if assetDid == (cloudevent.ERC721DID{}) {
+	if assetDid == "" {
 		return 0, richerrors.Error{
 			ExternalMsg: "Asset DID is required",
 			Err:         ValidationError,
@@ -146,7 +144,7 @@ func (r *Repository) DeleteVehicleSubscription(ctx context.Context, triggerID st
 	}
 	deleteCount, err := models.VehicleSubscriptions(
 		models.VehicleSubscriptionWhere.TriggerID.EQ(triggerID),
-		models.VehicleSubscriptionWhere.AssetDid.EQ(assetDid.String()),
+		models.VehicleSubscriptionWhere.AssetDid.EQ(assetDid),
 	).DeleteAll(ctx, r.db)
 	if err != nil {
 		return 0, richerrors.Error{

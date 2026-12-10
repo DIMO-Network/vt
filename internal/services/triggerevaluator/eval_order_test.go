@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/DIMO-Network/vt/internal/access"
 	"github.com/DIMO-Network/vt/internal/celcondition"
-	"github.com/DIMO-Network/vt/internal/services/triggerstate"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
-	"github.com/ethereum/go-ethereum/common"
+	"github.com/DIMO-Network/vt/internal/services/triggerstate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -24,7 +24,7 @@ func TestTriggerEvaluator_EvalOrderSkipsWork(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		mockState := NewMockStateStore(ctrl)
-		mockTokenClient := NewMockTokenExchangeClient(ctrl)
+		mockTokenClient := NewMockAccessChecker(ctrl)
 		evaluator := NewTriggerEvaluator(mockTokenClient).WithStateStore(mockState)
 
 		ctx := context.Background()
@@ -40,8 +40,8 @@ func TestTriggerEvaluator_EvalOrderSkipsWork(t *testing.T) {
 		// signal_history (LastMetric) read must NOT happen - no expectation is
 		// set for it, so any call fails the test.
 		mockTokenClient.EXPECT().
-			HasVehiclePermissions(ctx, signalData.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), signalData.Def.Permissions).
-			Return(true, nil)
+			Check(ctx, trigger.OwnerDid, signalData.VehicleDID, signalData.Def.Permissions, gomock.Any()).
+			Return(access.Allowed, nil)
 		mockState.EXPECT().
 			LastFire(ctx, trigger.ID, signalData.VehicleDID).
 			Return(triggerstate.Record{}, false, nil)
@@ -56,7 +56,7 @@ func TestTriggerEvaluator_EvalOrderSkipsWork(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		mockState := NewMockStateStore(ctrl)
-		mockTokenClient := NewMockTokenExchangeClient(ctrl)
+		mockTokenClient := NewMockAccessChecker(ctrl)
 		evaluator := NewTriggerEvaluator(mockTokenClient).WithStateStore(mockState)
 
 		ctx := context.Background()
@@ -81,7 +81,7 @@ func TestTriggerEvaluator_EvalOrderSkipsWork(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		mockState := NewMockStateStore(ctrl)
-		mockTokenClient := NewMockTokenExchangeClient(ctrl)
+		mockTokenClient := NewMockAccessChecker(ctrl)
 		evaluator := NewTriggerEvaluator(mockTokenClient).WithStateStore(mockState)
 
 		ctx := context.Background()
@@ -105,7 +105,7 @@ func TestTriggerEvaluator_EvalOrderSkipsWork(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		mockState := NewMockStateStore(ctrl)
-		mockTokenClient := NewMockTokenExchangeClient(ctrl)
+		mockTokenClient := NewMockAccessChecker(ctrl)
 		evaluator := NewTriggerEvaluator(mockTokenClient).WithStateStore(mockState)
 
 		ctx := context.Background()
@@ -119,12 +119,12 @@ func TestTriggerEvaluator_EvalOrderSkipsWork(t *testing.T) {
 		require.False(t, compiled.ReferencesPrevious)
 
 		expectedPermissions := []string{
-			"privilege:GetNonLocationHistory",
-			"privilege:GetLocationHistory",
+			"telemetry:read",
+			"location:precise",
 		}
 		mockTokenClient.EXPECT().
-			HasVehiclePermissions(ctx, eventData.VehicleDID, common.BytesToAddress(trigger.DeveloperLicenseAddress), expectedPermissions).
-			Return(true, nil)
+			Check(ctx, trigger.OwnerDid, eventData.VehicleDID, expectedPermissions, gomock.Any()).
+			Return(access.Allowed, nil)
 		// Exactly one trigger_state read, for the cooldown, after the match.
 		mockState.EXPECT().
 			LastFire(ctx, trigger.ID, eventData.VehicleDID).

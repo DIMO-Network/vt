@@ -7,45 +7,44 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/server-garage/pkg/richerrors"
+	"github.com/DIMO-Network/vt/internal/access"
 	"github.com/DIMO-Network/vt/internal/auth"
 	"github.com/DIMO-Network/vt/internal/db/models"
+	"github.com/DIMO-Network/vt/internal/did"
 	"github.com/DIMO-Network/vt/internal/services/configaudit"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/signals"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
 var defaultPermissions = signals.DefaultPermissions
 
-type IdentityClient interface {
-	GetSharedVehicles(ctx context.Context, developerLicense []byte) ([]cloudevent.ERC721DID, error)
-}
-type TokenExchangeClient interface {
-	HasVehiclePermissions(ctx context.Context, assetDid cloudevent.ERC721DID, developerLicense common.Address, permissions []string) (bool, error)
+// AccessChecker says whether owner may be sent vehicle's data timestamped at,
+// which takes every one of abilities. An error means there was no answer and
+// is never a denial.
+type AccessChecker interface {
+	Check(ctx context.Context, owner, vehicleDID string, abilities []string, at time.Time) (access.Decision, error)
 }
 
 // VehicleSubscriptionController is a controller for creating, and managing vehicle subscriptions.
 type VehicleSubscriptionController struct {
-	identityClient      IdentityClient
-	tokenExchangeClient TokenExchangeClient
-	cache               WebhookCache
-	repo                Repository
-	audit               ConfigAudit
+	access AccessChecker
+	cache  WebhookCache
+	repo   Repository
+	audit  ConfigAudit
 }
 
 // NewVehicleSubscriptionController creates a new VehicleSubscriptionController.
-func NewVehicleSubscriptionController(repo Repository, identityClient IdentityClient, tokenExchangeClient TokenExchangeClient, cache WebhookCache) *VehicleSubscriptionController {
+func NewVehicleSubscriptionController(repo Repository, access AccessChecker, cache WebhookCache) *VehicleSubscriptionController {
 	return &VehicleSubscriptionController{
-		identityClient:      identityClient,
-		tokenExchangeClient: tokenExchangeClient,
-		cache:               cache,
-		repo:                repo,
-		audit:               configaudit.Noop{},
+		access: access,
+		cache:  cache,
+		repo:   repo,
+		audit:  configaudit.Noop{},
 	}
 }
 
@@ -59,15 +58,15 @@ func (v *VehicleSubscriptionController) WithAudit(a ConfigAudit) *VehicleSubscri
 }
 
 // publishSubscriptionAudit emits a subscription change event. Best-effort.
-func (v *VehicleSubscriptionController) publishSubscriptionAudit(ctx context.Context, op configaudit.Op, webhookID, assetDID, devLicense string) {
+func (v *VehicleSubscriptionController) publishSubscriptionAudit(ctx context.Context, op configaudit.Op, webhookID, assetDID, owner string) {
 	if v.audit == nil {
 		return
 	}
 	_ = v.audit.Publish(ctx, configaudit.Event{
-		Op:         op,
-		WebhookID:  webhookID,
-		AssetDID:   assetDID,
-		DevLicense: devLicense,
+		Op:        op,
+		WebhookID: webhookID,
+		AssetDID:  assetDID,
+		Owner:     owner,
 	})
 }
 
@@ -83,7 +82,7 @@ func (v *VehicleSubscriptionController) publishSubscriptionAudit(ctx context.Con
 // @Failure      400             {object}  map[string]string  "Bad request"
 // @Failure      401             {object}  map[string]string  "Unauthorized"
 // @Failure      500             {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId}/subscribe/{assetDID} [post]
 func (v *VehicleSubscriptionController) AssignVehicleToWebhook(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
@@ -95,11 +94,11 @@ func (v *VehicleSubscriptionController) AssignVehicleToWebhook(c *fiber.Ctx) err
 		return err
 	}
 
-	dl, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
-	trigger, err := ownerCheck(c.Context(), v.repo, webhookID, dl)
+	trigger, err := ownerCheck(c.Context(), v.repo, webhookID, owner)
 	if err != nil {
 		return err
 	}
@@ -108,19 +107,8 @@ func (v *VehicleSubscriptionController) AssignVehicleToWebhook(c *fiber.Ctx) err
 		permissions = signals.GetSignalDefinitionOrDefault(signals.BareSignalName(trigger.MetricName), signals.NumberType).Permissions
 	}
 
-	hasPerm, err := v.tokenExchangeClient.HasVehiclePermissions(c.Context(), assetDid, dl, permissions)
-	if err != nil {
-		return richerrors.Error{
-			ExternalMsg: "Failed to validate permissions",
-			Err:         err,
-			Code:        fiber.StatusInternalServerError,
-		}
-	}
-	if !hasPerm {
-		return richerrors.Error{
-			ExternalMsg: "Insufficient vehicle permissions",
-			Code:        fiber.StatusForbidden,
-		}
+	if err := v.mayReceive(c.Context(), owner, assetDid, permissions); err != nil {
+		return err
 	}
 
 	_, err = v.repo.CreateVehicleSubscription(c.Context(), assetDid, webhookID)
@@ -129,7 +117,7 @@ func (v *VehicleSubscriptionController) AssignVehicleToWebhook(c *fiber.Ctx) err
 	}
 
 	v.cache.ScheduleRefresh(c.Context())
-	v.publishSubscriptionAudit(c.Context(), configaudit.OpSubscribeVehicle, webhookID, assetDid.String(), dl.Hex())
+	v.publishSubscriptionAudit(c.Context(), configaudit.OpSubscribeVehicle, webhookID, assetDid, owner)
 	return c.Status(http.StatusCreated).JSON(GenericResponse{Message: "Vehicle assigned successfully"})
 }
 
@@ -144,14 +132,14 @@ func (v *VehicleSubscriptionController) AssignVehicleToWebhook(c *fiber.Ctx) err
 // @Failure      400        {object}  map[string]string  "Bad request"
 // @Failure      401        {object}  map[string]string  "Unauthorized"
 // @Failure      500        {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId}/subscribe/list [post]
 func (v *VehicleSubscriptionController) SubscribeVehiclesFromList(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
 	if err != nil {
 		return err
 	}
-	dl, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
@@ -165,7 +153,7 @@ func (v *VehicleSubscriptionController) SubscribeVehiclesFromList(c *fiber.Ctx) 
 		}
 	}
 
-	trigger, err := ownerCheck(c.Context(), v.repo, webhookID, dl)
+	trigger, err := ownerCheck(c.Context(), v.repo, webhookID, owner)
 	if err != nil {
 		return err
 	}
@@ -174,7 +162,7 @@ func (v *VehicleSubscriptionController) SubscribeVehiclesFromList(c *fiber.Ctx) 
 		permissions = signals.GetSignalDefinitionOrDefault(signals.BareSignalName(trigger.MetricName), signals.NumberType).Permissions
 	}
 
-	return v.subscribeMultipleVehiclesToWebhook(c, webhookID, dl, req.AssetDIDs, permissions)
+	return v.subscribeMultipleVehiclesToWebhook(c, webhookID, owner, req.AssetDIDs, permissions)
 }
 
 // UnsubscribeVehiclesFromList godoc
@@ -188,18 +176,18 @@ func (v *VehicleSubscriptionController) SubscribeVehiclesFromList(c *fiber.Ctx) 
 // @Failure      400        {object}  map[string]string  "Bad request"
 // @Failure      401        {object}  map[string]string  "Unauthorized"
 // @Failure      500        {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId}/unsubscribe/list [delete]
 func (v *VehicleSubscriptionController) UnsubscribeVehiclesFromList(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
 	if err != nil {
 		return err
 	}
-	dl, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
-	_, err = ownerCheck(c.Context(), v.repo, webhookID, dl)
+	_, err = ownerCheck(c.Context(), v.repo, webhookID, owner)
 	if err != nil {
 		return err
 	}
@@ -248,7 +236,7 @@ func (v *VehicleSubscriptionController) UnsubscribeVehiclesFromList(c *fiber.Ctx
 // @Failure      400             {object}  map[string]string  "Bad request"
 // @Failure      401             {object}  map[string]string  "Unauthorized"
 // @Failure      500             {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId}/unsubscribe/{assetDID} [delete]
 func (v *VehicleSubscriptionController) RemoveVehicleFromWebhook(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
@@ -259,11 +247,11 @@ func (v *VehicleSubscriptionController) RemoveVehicleFromWebhook(c *fiber.Ctx) e
 	if err != nil {
 		return err
 	}
-	dl, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
-	_, err = ownerCheck(c.Context(), v.repo, webhookID, dl)
+	_, err = ownerCheck(c.Context(), v.repo, webhookID, owner)
 	if err != nil {
 		return err
 	}
@@ -273,46 +261,8 @@ func (v *VehicleSubscriptionController) RemoveVehicleFromWebhook(c *fiber.Ctx) e
 		return richerrors.Error{ExternalMsg: "Failed to unsubscribe", Err: err, Code: http.StatusInternalServerError}
 	}
 	v.cache.ScheduleRefresh(c.Context())
-	v.publishSubscriptionAudit(c.Context(), configaudit.OpUnsubscribeVehicle, webhookID, assetDid.String(), dl.Hex())
+	v.publishSubscriptionAudit(c.Context(), configaudit.OpUnsubscribeVehicle, webhookID, assetDid, owner)
 	return c.JSON(GenericResponse{Message: "Vehicle unsubscribed successfully"})
-}
-
-// SubscribeAllVehiclesToWebhook godoc
-// @Summary      Subscribe all shared vehicles
-// @Description  Subscribes every vehicle shared with this developer to the webhook.
-// @Tags         Webhooks
-// @Produce      json
-// @Param        webhookId  path  string  true  "Webhook ID"
-// @Success      201        {object}  GenericResponse  "Count of subscribed vehicles"
-// @Failure      400        {object}  map[string]string  "Bad request"
-// @Failure      401        {object}  map[string]string  "Unauthorized"
-// @Failure      500        {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
-// @Router       /v1/webhooks/{webhookId}/subscribe/all [post]
-func (v *VehicleSubscriptionController) SubscribeAllVehiclesToWebhook(c *fiber.Ctx) error {
-	webhookID, err := getWebhookID(c)
-	if err != nil {
-		return err
-	}
-	dl, err := getDevLicense(c)
-	if err != nil {
-		return err
-	}
-	trigger, err := ownerCheck(c.Context(), v.repo, webhookID, dl)
-	if err != nil {
-		return err
-	}
-	permissions := defaultPermissions
-	if triggersrepo.IsSignalService(trigger.Service) {
-		permissions = signals.GetSignalDefinitionOrDefault(signals.BareSignalName(trigger.MetricName), signals.NumberType).Permissions
-	}
-
-	vehicles, err := v.identityClient.GetSharedVehicles(c.Context(), dl.Bytes())
-	if err != nil {
-		return fmt.Errorf("failed to fetch shared vehicles: %w", err)
-	}
-
-	return v.subscribeMultipleVehiclesToWebhook(c, webhookID, dl, vehicles, permissions)
 }
 
 // UnsubscribeAllVehiclesFromWebhook godoc
@@ -325,18 +275,18 @@ func (v *VehicleSubscriptionController) SubscribeAllVehiclesToWebhook(c *fiber.C
 // @Failure      400        {object}  map[string]string  "Bad request"
 // @Failure      401        {object}  map[string]string  "Unauthorized"
 // @Failure      500        {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId}/unsubscribe/all [delete]
 func (v *VehicleSubscriptionController) UnsubscribeAllVehiclesFromWebhook(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
 	if err != nil {
 		return err
 	}
-	dl, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
-	_, err = ownerCheck(c.Context(), v.repo, webhookID, dl)
+	_, err = ownerCheck(c.Context(), v.repo, webhookID, owner)
 	if err != nil {
 		return err
 	}
@@ -358,19 +308,19 @@ func (v *VehicleSubscriptionController) UnsubscribeAllVehiclesFromWebhook(c *fib
 // @Success      200            {array}   SubscriptionView
 // @Failure      401            {object}  map[string]string  "Unauthorized"
 // @Failure      500            {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/vehicles/{assetDID} [get]
 func (v *VehicleSubscriptionController) ListSubscriptions(c *fiber.Ctx) error {
 	assetDid, err := getAssetDID(c)
 	if err != nil {
 		return err
 	}
-	dl, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
 
-	subs, err := v.repo.GetVehicleSubscriptionsByVehicleAndDeveloperLicense(c.Context(), assetDid, dl)
+	subs, err := v.repo.GetVehicleSubscriptionsByVehicleAndOwner(c.Context(), assetDid, owner)
 	if err != nil {
 		return fmt.Errorf("failed to fetch subscriptions: %w", err)
 	}
@@ -381,10 +331,9 @@ func (v *VehicleSubscriptionController) ListSubscriptions(c *fiber.Ctx) error {
 		if s.R != nil && s.R.Trigger != nil {
 			desc = s.R.Trigger.Description.String
 		}
-		did, _ := cloudevent.DecodeERC721DID(s.AssetDid)
 		out = append(out, SubscriptionView{
 			WebhookID:   s.TriggerID,
-			AssetDid:    did,
+			AssetDid:    s.AssetDid,
 			CreatedAt:   s.CreatedAt,
 			Description: desc,
 		})
@@ -401,19 +350,19 @@ func (v *VehicleSubscriptionController) ListSubscriptions(c *fiber.Ctx) error {
 // @Success      200        {array}   string
 // @Failure      401        {object}  map[string]string  "Unauthorized"
 // @Failure      500        {object}  map[string]string  "Internal server error"
-// @Security     BearerAuth
+// @Security     DPoPAuth
 // @Router       /v1/webhooks/{webhookId} [get]
 func (v *VehicleSubscriptionController) ListVehiclesForWebhook(c *fiber.Ctx) error {
 	webhookID, err := getWebhookID(c)
 	if err != nil {
 		return err
 	}
-	dl, err := getDevLicense(c)
+	owner, err := getOwner(c)
 	if err != nil {
 		return err
 	}
 
-	_, err = ownerCheck(c.Context(), v.repo, webhookID, dl)
+	_, err = ownerCheck(c.Context(), v.repo, webhookID, owner)
 	if err != nil {
 		return err
 	}
@@ -430,21 +379,18 @@ func (v *VehicleSubscriptionController) ListVehiclesForWebhook(c *fiber.Ctx) err
 	return c.JSON(assetDIDs)
 }
 
-func (v *VehicleSubscriptionController) subscribeMultipleVehiclesToWebhook(c *fiber.Ctx, webhookID string, developerLicense common.Address, assetDIDs []cloudevent.ERC721DID, permissions []string) error {
+func (v *VehicleSubscriptionController) subscribeMultipleVehiclesToWebhook(c *fiber.Ctx, webhookID string, owner string, assetDIDs []string, permissions []string) error {
 	for _, assetDid := range assetDIDs {
-		hasPerm, err := v.tokenExchangeClient.HasVehiclePermissions(c.Context(), assetDid, developerLicense, permissions)
-		if err != nil {
+		if !did.Valid(assetDid) {
 			return richerrors.Error{
-				ExternalMsg: "Failed to validate permissions for asset " + assetDid.String(),
-				Err:         err,
-				Code:        http.StatusInternalServerError,
+				ExternalMsg: fmt.Sprintf("Invalid asset DID %q", assetDid),
+				Code:        http.StatusBadRequest,
 			}
 		}
-		if !hasPerm {
-			return richerrors.Error{
-				ExternalMsg: "Insufficient permissions for asset " + assetDid.String(),
-				Code:        http.StatusForbidden,
-			}
+	}
+	for _, assetDid := range assetDIDs {
+		if err := v.mayReceive(c.Context(), owner, assetDid, permissions); err != nil {
+			return err
 		}
 	}
 
@@ -471,7 +417,29 @@ func (v *VehicleSubscriptionController) subscribeMultipleVehiclesToWebhook(c *fi
 	return c.JSON(GenericResponse{Message: fmt.Sprintf("Subscribed %d assets", len(assetDIDs)-len(failedSubscriptions))})
 }
 
-func ownerCheck(ctx context.Context, repo Repository, webhookID string, developerLicense common.Address) (*models.Trigger, error) {
+// mayReceive answers a subscription request: nil when a grant gives owner
+// every one of abilities over the vehicle's data as of now, and the error to
+// return otherwise. Later data is checked again as it arrives.
+func (v *VehicleSubscriptionController) mayReceive(ctx context.Context, owner, assetDid string, abilities []string) error {
+	decision, err := v.access.Check(ctx, owner, assetDid, abilities, time.Now())
+	if err != nil {
+		return richerrors.Error{
+			ExternalMsg: "Failed to validate permissions for asset " + assetDid,
+			Err:         err,
+			Code:        http.StatusInternalServerError,
+		}
+	}
+	if decision != access.Allowed {
+		return richerrors.Error{
+			ExternalMsg: "Insufficient permissions for asset " + assetDid,
+			Err:         fmt.Errorf("%s holds no grant for %v over %s now (%s)", owner, abilities, assetDid, decision),
+			Code:        http.StatusForbidden,
+		}
+	}
+	return nil
+}
+
+func ownerCheck(ctx context.Context, repo Repository, webhookID string, owner string) (*models.Trigger, error) {
 	if uuid.Validate(webhookID) != nil {
 		return nil, richerrors.Error{
 			ExternalMsg: "Invalid webhook id",
@@ -479,7 +447,7 @@ func ownerCheck(ctx context.Context, repo Repository, webhookID string, develope
 			Code:        http.StatusBadRequest,
 		}
 	}
-	trigger, err := repo.GetTriggerByIDAndDeveloperLicense(ctx, webhookID, developerLicense)
+	trigger, err := repo.GetTriggerByIDAndOwner(ctx, webhookID, owner)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, richerrors.Error{
@@ -493,20 +461,20 @@ func ownerCheck(ctx context.Context, repo Repository, webhookID string, develope
 			Code:        fiber.StatusInternalServerError,
 		}
 	}
-	if common.BytesToAddress(trigger.DeveloperLicenseAddress) != developerLicense {
+	if trigger.OwnerDid != owner {
 		return nil, richerrors.Error{
 			ExternalMsg: "Webhook not found",
-			Err:         fmt.Errorf("developer license %s is not the owner of webhook %s", developerLicense.Hex(), webhookID),
+			Err:         fmt.Errorf("%s is not the owner of webhook %s", owner, webhookID),
 			Code:        fiber.StatusNotFound,
 		}
 	}
 	return trigger, nil
 }
 
-func getAssetDID(c *fiber.Ctx) (cloudevent.ERC721DID, error) {
+func getAssetDID(c *fiber.Ctx) (string, error) {
 	assetDidStr := c.Params("assetDID")
 	if assetDidStr == "" {
-		return cloudevent.ERC721DID{}, richerrors.Error{
+		return "", richerrors.Error{
 			ExternalMsg: "Asset DID path parameter can not be empty",
 			Code:        http.StatusBadRequest,
 		}
@@ -514,27 +482,24 @@ func getAssetDID(c *fiber.Ctx) (cloudevent.ERC721DID, error) {
 
 	assetDidStr, err := url.PathUnescape(assetDidStr)
 	if err != nil {
-		return cloudevent.ERC721DID{}, richerrors.Error{
+		return "", richerrors.Error{
 			ExternalMsg: fmt.Sprintf("Invalid asset DID format: %s", err),
 			Err:         fmt.Errorf("invalid asset DID: %w", err),
 			Code:        http.StatusBadRequest}
 	}
-	assetDid, err := cloudevent.DecodeERC721DID(assetDidStr)
-	if err != nil {
-		return cloudevent.ERC721DID{}, richerrors.Error{
-			ExternalMsg: fmt.Sprintf("Invalid asset DID format: %s", err),
-			Err:         fmt.Errorf("invalid asset DID: %w", err),
+	if !did.Valid(assetDidStr) {
+		return "", richerrors.Error{
+			ExternalMsg: "Invalid asset DID format",
+			Err:         fmt.Errorf("invalid asset DID %q", assetDidStr),
 			Code:        http.StatusBadRequest}
 	}
-	return assetDid, nil
+	return assetDidStr, nil
 }
 
-func getDevLicense(c *fiber.Ctx) (common.Address, error) {
-	token, err := auth.GetDexJWT(c)
-	if err != nil {
-		return common.Address{}, err
-	}
-	return token.EthereumAddress, nil
+// getOwner returns the DID the request was authenticated as: the owner of
+// every webhook it may touch.
+func getOwner(c *fiber.Ctx) (string, error) {
+	return auth.Caller(c)
 }
 
 func getWebhookID(c *fiber.Ctx) (string, error) {

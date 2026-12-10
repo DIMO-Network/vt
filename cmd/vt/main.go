@@ -31,10 +31,10 @@ import (
 // @title           vt
 // @version         1.0
 //
-// @securityDefinitions.apikey BearerAuth
+// @securityDefinitions.apikey DPoPAuth
 // @in                         header
 // @name                       Authorization
-// @description                JWT Authorization header using the Bearer scheme. Example: "Bearer {token}"
+// @description                A dauth identity token for this service under the DPoP scheme: "DPoP {token}". Each request also carries a DPoP header, a proof for that request from the key the token is bound to.
 //
 // @BasePath  /
 func main() {

@@ -16,7 +16,6 @@ import (
 	"github.com/DIMO-Network/server-garage/pkg/richerrors"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,9 +47,9 @@ func TestWebhookSender_SendWebhook(t *testing.T) {
 
 		sender := NewWebhookSender(unguardedClient())
 		trigger := &models.Trigger{
-			ID:                      "test-webhook-id",
-			TargetURI:               testServer.URL,
-			DeveloperLicenseAddress: common.HexToAddress("0x1234").Bytes(),
+			ID:        "test-webhook-id",
+			TargetURI: testServer.URL,
+			OwnerDid:  "did:dimo:owner1234",
 		}
 
 		payload := createTestPayload("test-webhook-id")
@@ -336,17 +335,13 @@ func unguardedClient() *http.Client {
 
 // Helper function to create test webhook payload
 func createTestPayload(webhookID string) *cloudevent.CloudEvent[webhook.WebhookPayload] {
-	assetDID := cloudevent.ERC721DID{
-		ChainID:         137,
-		ContractAddress: common.HexToAddress("0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF"),
-		TokenID:         common.Big1,
-	}
+	assetDID := "did:dimo:veh1"
 
 	return &cloudevent.CloudEvent[webhook.WebhookPayload]{
 		CloudEventHeader: cloudevent.CloudEventHeader{
 			ID:              "test-event-id",
 			Source:          "vt",
-			Subject:         assetDID.String(),
+			Subject:         assetDID,
 			Time:            time.Now().UTC(),
 			DataContentType: "application/json",
 			DataVersion:     "signals/v1.0",

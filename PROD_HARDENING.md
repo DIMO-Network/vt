@@ -38,7 +38,7 @@ Categories:
 
 - [x] **End-to-end latency histogram.** ~~Add `vt_eval_latency_seconds{outcome}`~~ Done: `vt_nats_eval_latency_seconds{stream, outcome}` recorded from `meta.Timestamp` at ack/nak/dlq sites. Buckets 1ms-30s.
 
-- [x] **Token-exchange cache hit/miss counters.** ~~No way today to see whether the 15m permission cache is doing its job.~~ Done: `vt_tokenexchange_cache_total{outcome=hit|miss|error}` bumped in `Cache.HasVehiclePermissions`.
+- [x] **Token-exchange cache hit/miss counters.** ~~No way today to see whether the 15m permission cache is doing its job.~~ Done: `vt_access_cache_total{outcome=hit|miss|error}` bumped in `access.Checker.Check` (the token-exchange cache has since been replaced by the org host check; see README).
 
 ### Operational
 
@@ -109,7 +109,7 @@ Categories:
 
 - [x] **Stream sharding.** ~~Today one `DIMO_SIGNALS` stream caps around ~50k/s in our bench~~ Documented in `SCALING.md` with concrete trigger (publish rate > 40k/s sustained) + design (shard by name prefix or hash) + risk notes. Wait to implement until the trigger fires.
 
-- [x] **Subject sharding for affinity routing.** ~~Hash `devLicense` (or `targetURL`) into N partition subjects~~ Documented in `SCALING.md` with trigger (cache miss rate > 5% + p99 climb) + design + risk. Defer until measured.
+- [x] **Subject sharding for affinity routing.** ~~Hash the owner DID (or `targetURL`) into N partition subjects~~ Documented in `SCALING.md` with trigger (cache miss rate > 5% + p99 climb) + design + risk. Defer until measured.
 
 - [x] **`signal_index` KV refcount + dynamic filter scoping.** Documented in `SCALING.md` with trigger (>1000 distinct metric names + low subscription hit rate) + design (CAS-protected refcount, consumer rebuilds FilterSubjects on watch).
 

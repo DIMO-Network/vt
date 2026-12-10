@@ -29,16 +29,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
 // Store reads and writes evaluator state. The interface is small so it can be
 // swapped or mocked in tests.
 type Store interface {
-	LastFire(ctx context.Context, triggerID string, vehicleDID cloudevent.ERC721DID) (Record, bool, error)
-	LastMetric(ctx context.Context, vehicleDID cloudevent.ERC721DID, metricName string) (MetricRecord, bool, error)
-	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID cloudevent.ERC721DID, at time.Time, snapshot json.RawMessage) error
+	LastFire(ctx context.Context, triggerID string, vehicleDID string) (Record, bool, error)
+	LastMetric(ctx context.Context, vehicleDID string, metricName string) (MetricRecord, bool, error)
+	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error
 }
 
 // Record is the JSON payload stored per (trigger, vehicle) key in the
@@ -76,18 +75,18 @@ func New(state, history jetstream.KeyValue) *KVStore {
 // TriggerKey builds the trigger_state bucket key for (triggerID, vehicleDID).
 // NATS KV keys allow alphanumeric plus -_=./ — we replace anything else with
 // '_' so triggerIDs (UUIDs) and DIDs (did:erc721:...) round-trip cleanly.
-func TriggerKey(triggerID string, vehicleDID cloudevent.ERC721DID) string {
-	return sanitize(triggerID) + "." + sanitize(vehicleDID.String())
+func TriggerKey(triggerID string, vehicleDID string) string {
+	return sanitize(triggerID) + "." + sanitize(vehicleDID)
 }
 
 // MetricKey builds the signal_history bucket key for (vehicleDID, metricName).
-func MetricKey(vehicleDID cloudevent.ERC721DID, metricName string) string {
-	return sanitize(vehicleDID.String()) + "." + sanitize(metricName)
+func MetricKey(vehicleDID string, metricName string) string {
+	return sanitize(vehicleDID) + "." + sanitize(metricName)
 }
 
 // Key is kept as an alias for the trigger key for backwards compatibility
 // with the CLI and earlier call sites.
-func Key(triggerID string, vehicleDID cloudevent.ERC721DID) string {
+func Key(triggerID string, vehicleDID string) string {
 	return TriggerKey(triggerID, vehicleDID)
 }
 
@@ -103,7 +102,7 @@ func sanitize(s string) string {
 
 // LastFire returns the most recent fire record for this (trigger, vehicle).
 // The second return value is false when the key is absent.
-func (s *KVStore) LastFire(ctx context.Context, triggerID string, vehicleDID cloudevent.ERC721DID) (Record, bool, error) {
+func (s *KVStore) LastFire(ctx context.Context, triggerID string, vehicleDID string) (Record, bool, error) {
 	if s == nil || s.state == nil {
 		return Record{}, false, nil
 	}
@@ -123,7 +122,7 @@ func (s *KVStore) LastFire(ctx context.Context, triggerID string, vehicleDID clo
 
 // LastMetric returns the most recent fire record for this (vehicle, metric)
 // across any trigger. False when absent.
-func (s *KVStore) LastMetric(ctx context.Context, vehicleDID cloudevent.ERC721DID, metricName string) (MetricRecord, bool, error) {
+func (s *KVStore) LastMetric(ctx context.Context, vehicleDID string, metricName string) (MetricRecord, bool, error) {
 	if s == nil || s.history == nil {
 		return MetricRecord{}, false, nil
 	}
@@ -159,13 +158,13 @@ func (s *KVStore) LastMetric(ctx context.Context, vehicleDID cloudevent.ERC721DI
 //
 // metricName may be empty when the caller does not have a per-metric concept
 // (e.g. unit tests); in that case the signal_history write is skipped.
-func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID cloudevent.ERC721DID, at time.Time, snapshot json.RawMessage) error {
+func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error {
 	now := at.UTC()
 	if s != nil && s.state != nil {
 		body, err := json.Marshal(Record{
 			LastFiredAt:  now,
 			TriggerID:    triggerID,
-			AssetDID:     vehicleDID.String(),
+			AssetDID:     vehicleDID,
 			LastSnapshot: snapshot,
 		})
 		if err != nil {
@@ -181,7 +180,7 @@ func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, 
 	}
 	body, err := json.Marshal(MetricRecord{
 		LastFiredAt:  now,
-		AssetDID:     vehicleDID.String(),
+		AssetDID:     vehicleDID,
 		MetricName:   metricName,
 		LastSnapshot: snapshot,
 	})

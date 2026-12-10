@@ -50,9 +50,9 @@ func EventSubject(eventName string) string {
 }
 
 // AuditSubject builds the publish subject for a trigger-fired audit event.
-// Shape: dimo.trigger.fired.<developerLicense>
-func AuditSubject(developerLicense string) string {
-	return fmt.Sprintf("%s.%s", AuditSubjectPrefix, sanitize(developerLicense))
+// Shape: dimo.trigger.fired.<owner>
+func AuditSubject(owner string) string {
+	return fmt.Sprintf("%s.%s", AuditSubjectPrefix, sanitize(owner))
 }
 
 // SignalFilter returns the consumer filter subject for one signal name.

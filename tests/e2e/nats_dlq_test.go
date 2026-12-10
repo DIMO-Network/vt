@@ -24,33 +24,33 @@ func TestNATSDLQ(t *testing.T) {
 
 	suffix := time.Now().Format("150405000")
 	cfg := config.NATSSettings{
-		Mode:               "exclusive",
-		URL:                natsServer.URL(),
-		Name:               "vt-dlq-" + suffix,
-		SignalsStream:      "DLQ_SIGNALS_" + suffix,
-		EventsStream:       "DLQ_EVENTS_" + suffix,
-		AuditStream:        "DLQ_AUDIT_" + suffix,
-		DLQStream:          "DLQ_DLQ_" + suffix,
-		ConfigAuditStream:  "DLQ_CFG_" + suffix,
-		SignalsSubject:     "dimo.signals.>",
-		EventsSubject:      "dimo.events.>",
-		AuditSubject:       "dimo.trigger.fired.>",
-		DLQSubject:         "dimo.dlq.>",
-		ConfigAuditSubject: "dimo.config.changed.>",
-		SignalsDurable:     "dlq-sig-" + suffix,
-		EventsDurable:      "dlq-evt-" + suffix,
+		Mode:                "exclusive",
+		URL:                 natsServer.URL(),
+		Name:                "vt-dlq-" + suffix,
+		SignalsStream:       "DLQ_SIGNALS_" + suffix,
+		EventsStream:        "DLQ_EVENTS_" + suffix,
+		AuditStream:         "DLQ_AUDIT_" + suffix,
+		DLQStream:           "DLQ_DLQ_" + suffix,
+		ConfigAuditStream:   "DLQ_CFG_" + suffix,
+		SignalsSubject:      "dimo.signals.>",
+		EventsSubject:       "dimo.events.>",
+		AuditSubject:        "dimo.trigger.fired.>",
+		DLQSubject:          "dimo.dlq.>",
+		ConfigAuditSubject:  "dimo.config.changed.>",
+		SignalsDurable:      "dlq-sig-" + suffix,
+		EventsDurable:       "dlq-evt-" + suffix,
 		TriggerStateBucket:  "dlq_state_" + suffix,
 		SignalHistoryBucket: "dlq_hist_" + suffix,
-		StreamReplicas:     1,
-		SignalsMaxAge:      time.Minute,
-		EventsMaxAge:       time.Minute,
-		AuditMaxAge:        time.Minute,
-		DLQMaxAge:          time.Minute,
-		AckWait:            time.Second, // short so redelivery is fast
-		MaxDeliver:         2,           // first attempt + 1 retry, then DLQ
-		MaxAckPending:      100,
-		FetchBatch:         10,
-		TriggerStateTTL:    time.Minute,
+		StreamReplicas:      1,
+		SignalsMaxAge:       time.Minute,
+		EventsMaxAge:        time.Minute,
+		AuditMaxAge:         time.Minute,
+		DLQMaxAge:           time.Minute,
+		AckWait:             time.Second, // short so redelivery is fast
+		MaxDeliver:          2,           // first attempt + 1 retry, then DLQ
+		MaxAckPending:       100,
+		FetchBatch:          10,
+		TriggerStateTTL:     time.Minute,
 	}
 
 	client, err := vtnats.Connect(t.Context(), cfg, zerolog.New(zerolog.NewTestWriter(t)))

@@ -17,15 +17,15 @@ import (
 
 // Publisher is the minimal contract the queue needs from the NATS client.
 type Publisher interface {
-	PublishTriggerFired(ctx context.Context, devLicense string, record []byte) error
+	PublishTriggerFired(ctx context.Context, owner string, record []byte) error
 }
 
 // Entry is one queued audit publish. The dispatcher hands us already-
 // marshaled bodies because re-marshaling under a queue lock would amplify
 // the back-pressure risk.
 type Entry struct {
-	DevLicense string
-	Record     []byte
+	Owner  string
+	Record []byte
 }
 
 // Config tunes the queue.
@@ -88,8 +88,8 @@ func (q *Queue) Submit(e Entry) bool {
 // interface. Returns nil even on drop: a full audit queue is a known,
 // metric-tracked failure mode, not an error the dispatcher should propagate
 // back to the JetStream handler.
-func (q *Queue) PublishTriggerFired(_ context.Context, devLicense string, record []byte) error {
-	q.Submit(Entry{DevLicense: devLicense, Record: record})
+func (q *Queue) PublishTriggerFired(_ context.Context, owner string, record []byte) error {
+	q.Submit(Entry{Owner: owner, Record: record})
 	return nil
 }
 
@@ -142,9 +142,9 @@ func (q *Queue) publishEntry(log *zerolog.Logger, e Entry) {
 	pubCtx, cancel := context.WithTimeout(context.Background(), q.cfg.PublishTimeout)
 	defer cancel()
 	started := time.Now()
-	if err := q.publisher.PublishTriggerFired(pubCtx, e.DevLicense, e.Record); err != nil {
+	if err := q.publisher.PublishTriggerFired(pubCtx, e.Owner, e.Record); err != nil {
 		errorTotal.Inc()
-		log.Warn().Err(err).Str("devLicense", e.DevLicense).Msg("audit publish failed")
+		log.Warn().Err(err).Str("owner", e.Owner).Msg("audit publish failed")
 	} else {
 		publishedTotal.Inc()
 	}

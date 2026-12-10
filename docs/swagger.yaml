@@ -1,17 +1,4 @@
 definitions:
-  big.Int:
-    type: object
-  cloudevent.ERC721DID:
-    properties:
-      chainId:
-        type: integer
-      contract:
-        items:
-          type: integer
-        type: array
-      tokenId:
-        $ref: '#/definitions/big.Int'
-    type: object
   github_com_DIMO-Network_vt_internal_signals.SignalDefinition:
     properties:
       description:
@@ -21,7 +8,9 @@ definitions:
         description: Name is the JSON-safe name of the signal.
         type: string
       permissions:
-        description: Permissions is the permission required to access the signal.
+        description: |-
+          Permissions is the abilities a webhook's owner needs over a vehicle to
+          be sent the signal.
         items:
           type: string
         type: array
@@ -59,7 +48,7 @@ definitions:
         type: string
       displayName:
         description: |-
-          DisplayName is a user-friendly unique name per developer license.
+          DisplayName is a user-friendly unique name per owner.
           if not provided, it will be set the to the Id of the webhook.
         example: Speed Alert
         type: string
@@ -133,9 +122,8 @@ definitions:
   internal_controllers_webhook.SubscriptionView:
     properties:
       assetDid:
-        allOf:
-        - $ref: '#/definitions/cloudevent.ERC721DID'
         description: AssetDid is the DID of the asset tied to the subscription.
+        type: string
       createdAt:
         description: CreatedAt is when the subscription was created.
         type: string
@@ -160,8 +148,7 @@ definitions:
           the webhook.
         type: string
       displayName:
-        description: DisplayName updates the user-friendly unique name per developer
-          license.
+        description: DisplayName updates the user-friendly unique name per owner.
         type: string
       status:
         description: Status updates the current state of the webhook (e.g. "enabled"
@@ -197,7 +184,7 @@ definitions:
           webhook.
         type: string
       displayName:
-        description: DisplayName is the user-friendly unique name per developer license.
+        description: DisplayName is the user-friendly unique name per owner.
         type: string
       failureCount:
         description: FailureCount counts consecutive delivery failures for observability.
@@ -246,7 +233,7 @@ paths:
         "500":
           description: Internal server error
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: List all webhooks
       tags:
       - Webhooks
@@ -275,7 +262,7 @@ paths:
         "500":
           description: Internal server error
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Register a new webhook
       tags:
       - Webhooks
@@ -300,7 +287,7 @@ paths:
         "500":
           description: Internal server error
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Delete a webhook
       tags:
       - Webhooks
@@ -334,7 +321,7 @@ paths:
               type: string
             type: object
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: List all vehicles subscribed to a webhook
       tags:
       - Webhooks
@@ -369,7 +356,7 @@ paths:
         "500":
           description: Internal server error
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Update a webhook
       tags:
       - Webhooks
@@ -397,7 +384,7 @@ paths:
         "500":
           description: Internal server error
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Rotate a webhook signing secret
       tags:
       - Webhooks
@@ -443,47 +430,8 @@ paths:
               type: string
             type: object
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Assign a vehicle to a webhook
-      tags:
-      - Webhooks
-  /v1/webhooks/{webhookId}/subscribe/all:
-    post:
-      description: Subscribes every vehicle shared with this developer to the webhook.
-      parameters:
-      - description: Webhook ID
-        in: path
-        name: webhookId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Count of subscribed vehicles
-          schema:
-            $ref: '#/definitions/internal_controllers_webhook.GenericResponse'
-        "400":
-          description: Bad request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal server error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Subscribe all shared vehicles
       tags:
       - Webhooks
   /v1/webhooks/{webhookId}/subscribe/list:
@@ -523,7 +471,7 @@ paths:
               type: string
             type: object
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Assign multiple vehicles to a webhook from a list
       tags:
       - Webhooks
@@ -567,7 +515,7 @@ paths:
               type: string
             type: object
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Unsubscribe a vehicle from a webhook
       tags:
       - Webhooks
@@ -606,7 +554,7 @@ paths:
               type: string
             type: object
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Unsubscribe all shared vehicles
       tags:
       - Webhooks
@@ -647,7 +595,7 @@ paths:
               type: string
             type: object
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Unsubscribe multiple vehicles from a webhook using a list
       tags:
       - Webhooks
@@ -666,7 +614,7 @@ paths:
         "500":
           description: Internal server error
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: Get signal names
       tags:
       - Webhooks
@@ -701,14 +649,15 @@ paths:
               type: string
             type: object
       security:
-      - BearerAuth: []
+      - DPoPAuth: []
       summary: List subscriptions for a vehicle
       tags:
       - Webhooks
 securityDefinitions:
-  BearerAuth:
-    description: 'JWT Authorization header using the Bearer scheme. Example: "Bearer
-      {token}"'
+  DPoPAuth:
+    description: 'A dauth identity token for this service under the DPoP scheme: "DPoP
+      {token}". Each request also carries a DPoP header, a proof for that request
+      from the key the token is bound to.'
     in: header
     name: Authorization
     type: apiKey

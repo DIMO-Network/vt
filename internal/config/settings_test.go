@@ -10,9 +10,13 @@ import (
 func validBaseSettings() Settings {
 	return Settings{
 		Port:                     8080,
-		JWKKeySetURL:             "https://auth.example.test/keys",
-		IdentityAPIURL:           "https://identity.example.test/query",
-		TokenExchangeGRPCAddr:    "token-exchange:8086",
+		PublicURL:                "https://vt.example.test",
+		IdentityIssuer:           "https://dauth.example.test/signin",
+		IdentityJWKSURL:          "https://dauth.example.test/signin/keys",
+		OrgHostURL:               "https://orghost.example.test",
+		DauthURL:                 "https://dauth.example.test",
+		DID:                      "did:dimo:vt",
+		KeyFile:                  "/var/run/vt/key.pem",
 		MaxInFlight:              50,
 		MaxAllowedCooldownPeriod: 2592000, // 30 days
 		NATS: NATSSettings{

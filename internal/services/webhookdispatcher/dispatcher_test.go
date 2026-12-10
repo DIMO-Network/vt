@@ -40,9 +40,7 @@ func sampleJob() Job {
 		Payload: &cloudevent.CloudEvent[webhook.WebhookPayload]{
 			Data: webhook.WebhookPayload{
 				WebhookID: "t-1",
-				AssetDID: cloudevent.ERC721DID{
-					ChainID: 137,
-				},
+				AssetDID:  "did:dimo:veh137",
 			},
 		},
 	}

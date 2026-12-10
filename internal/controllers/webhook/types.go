@@ -2,8 +2,6 @@ package webhook
 
 import (
 	"time"
-
-	"github.com/DIMO-Network/cloudevent"
 )
 
 // RegisterWebhookRequest represents the payload to create a webhook trigger.
@@ -21,7 +19,7 @@ type RegisterWebhookRequest struct {
 	CoolDownPeriod int `json:"coolDownPeriod" validate:"required" example:"30"`
 	// Description is an optional human-friendly explanation of the webhook.
 	Description string `json:"description" example:"This webhook is used to notify when the speed of the vehicle exceeds 55 mph."`
-	// DisplayName is a user-friendly unique name per developer license.
+	// DisplayName is a user-friendly unique name per owner.
 	// if not provided, it will be set the to the Id of the webhook.
 	DisplayName string `json:"displayName" example:"Speed Alert"`
 	// TargetURL is the HTTPS endpoint that will receive webhook callbacks.
@@ -72,7 +70,7 @@ type UpdateWebhookRequest struct {
 	Status *string `json:"status"`
 	// Description updates the optional human-friendly explanation of the webhook.
 	Description *string `json:"description"`
-	// DisplayName updates the user-friendly unique name per developer license.
+	// DisplayName updates the user-friendly unique name per owner.
 	DisplayName *string `json:"displayName"`
 }
 
@@ -116,7 +114,7 @@ type WebhookView struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// FailureCount counts consecutive delivery failures for observability.
 	FailureCount int `json:"failureCount"`
-	// DisplayName is the user-friendly unique name per developer license.
+	// DisplayName is the user-friendly unique name per owner.
 	DisplayName string `json:"displayName"`
 }
 
@@ -139,7 +137,7 @@ type WebhookPayload struct {
 	WebhookName string `json:"webhookName"`
 
 	// Asset contains information about the asset that generated the signal
-	AssetDID cloudevent.ERC721DID `json:"assetDID"`
+	AssetDID string `json:"assetDID"`
 
 	// Condition is the CEL expression that was evaluated to trigger this webhook
 	Condition string `json:"condition"`
@@ -190,7 +188,7 @@ type SubscriptionView struct {
 	// webhookID is the identifier of the webhook trigger.
 	WebhookID string `json:"webhookId"`
 	// AssetDid is the DID of the asset tied to the subscription.
-	AssetDid cloudevent.ERC721DID `json:"assetDid"`
+	AssetDid string `json:"assetDid"`
 	// CreatedAt is when the subscription was created.
 	CreatedAt time.Time `json:"createdAt"`
 	// Description is the optional description from the webhook trigger.
@@ -200,7 +198,7 @@ type SubscriptionView struct {
 // FailedSubscription is a single failed subscription.
 type FailedSubscription struct {
 	// AssetDid is the DID of the asset that failed to subscribe.
-	AssetDid cloudevent.ERC721DID `json:"assetDid"`
+	AssetDid string `json:"assetDid"`
 	// Message is the error message from the failed subscription.
 	Message string `json:"message"`
 }
@@ -213,5 +211,5 @@ type FailedSubscriptionResponse struct {
 
 type VehicleListRequest struct {
 	// AssetDIDs is the list of asset DIDs to subscribe to the webhook.
-	AssetDIDs []cloudevent.ERC721DID `json:"assetDIDs"`
+	AssetDIDs []string `json:"assetDIDs"`
 }
