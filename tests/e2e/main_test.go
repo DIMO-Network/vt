@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"net/http"
 	"os"
 	"sync"
@@ -134,4 +135,11 @@ func waitForSetup(t *testing.T, wg *sync.WaitGroup, setup func(*testing.T)) {
 		defer wg.Done()
 		setup(t)
 	}()
+}
+
+// newRequest builds a request for the app's Test method. The URL is absolute so
+// that the request carries a Host header: fasthttp 1.74 refuses an HTTP/1.1
+// request without one.
+func newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	return http.NewRequestWithContext(ctx, method, "http://vt.test"+path, body)
 }

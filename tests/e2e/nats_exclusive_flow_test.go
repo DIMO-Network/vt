@@ -113,7 +113,7 @@ func TestNATSExclusiveFlow(t *testing.T) {
 		Status:            triggersrepo.StatusEnabled,
 		VerificationToken: "test-verification-token",
 	})
-	req, _ := http.NewRequestWithContext(t.Context(), "POST", "/v1/webhooks", bytes.NewBuffer(regBody))
+	req, _ := newRequest(t.Context(), "POST", "/v1/webhooks", bytes.NewBuffer(regBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+authToken)
 	resp, err := servers.Application.Test(req, -1)
@@ -130,7 +130,7 @@ func TestNATSExclusiveFlow(t *testing.T) {
 		TokenID:         big.NewInt(99002),
 	}
 	tc.TokenExchange.SetAccessCheckReturn(devAddress.String(), true)
-	subReq, _ := http.NewRequestWithContext(t.Context(), "POST", fmt.Sprintf("/v1/webhooks/%s/subscribe/%s", webhookID, assetDid.String()), nil)
+	subReq, _ := newRequest(t.Context(), "POST", fmt.Sprintf("/v1/webhooks/%s/subscribe/%s", webhookID, assetDid.String()), nil)
 	subReq.Header.Set("Authorization", "Bearer "+authToken)
 	subResp, err := servers.Application.Test(subReq, -1)
 	require.NoError(t, err)

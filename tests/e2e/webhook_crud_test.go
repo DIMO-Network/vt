@@ -80,7 +80,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 		webhookBody, err := json.Marshal(webhookPayload)
 		require.NoError(t, err)
 
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"POST",
 			"/v1/webhooks",
@@ -112,7 +112,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 
 	t.Run("Step 2: List Webhooks", func(t *testing.T) {
 
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"GET",
 			"/v1/webhooks",
@@ -144,7 +144,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 			TokenID:         big.NewInt(12345),
 		}
 		subscribeURL := fmt.Sprintf("/v1/webhooks/%s/subscribe/%s", webhookID, assetDid.String())
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"POST",
 			subscribeURL,
@@ -160,7 +160,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 	})
 
 	t.Run("Step 4: List Vehicles for Webhook", func(t *testing.T) {
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"GET",
 			fmt.Sprintf("/v1/webhooks/%s", webhookID),
@@ -187,7 +187,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 	t.Run("Step 5: Assign Second Vehicle to Webhook", func(t *testing.T) {
 
 		subscribeURL := fmt.Sprintf("/v1/webhooks/%s/subscribe/%s", webhookID, assetDid2.String())
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"POST",
 			subscribeURL,
@@ -204,7 +204,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 
 	t.Run("Step 6: Verify Both Vehicles are Subscribed", func(t *testing.T) {
 
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"GET",
 			fmt.Sprintf("/v1/webhooks/%s", webhookID),
@@ -246,7 +246,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 		updateBody, err := json.Marshal(updatePayload)
 		require.NoError(t, err)
 
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"PUT",
 			fmt.Sprintf("/v1/webhooks/%s", webhookID),
@@ -274,7 +274,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 	t.Run("Step 8: Unassign First Vehicle from Webhook", func(t *testing.T) {
 
 		unsubscribeURL := fmt.Sprintf("/v1/webhooks/%s/unsubscribe/%s", webhookID, assetDid1.String())
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"DELETE",
 			unsubscribeURL,
@@ -291,7 +291,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 
 	t.Run("Step 9: Verify Only Second Vehicle is Subscribed", func(t *testing.T) {
 
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"GET",
 			fmt.Sprintf("/v1/webhooks/%s", webhookID),
@@ -318,7 +318,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 	t.Run("Step 10: Unassign All Vehicles from Webhook", func(t *testing.T) {
 
 		unsubscribeAllURL := fmt.Sprintf("/v1/webhooks/%s/unsubscribe/all", webhookID)
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"DELETE",
 			unsubscribeAllURL,
@@ -343,7 +343,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 
 	t.Run("Step 11: Verify No Vehicles are Subscribed", func(t *testing.T) {
 
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"GET",
 			fmt.Sprintf("/v1/webhooks/%s", webhookID),
@@ -368,7 +368,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 
 	t.Run("Step 12: Delete Webhook", func(t *testing.T) {
 
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"DELETE",
 			fmt.Sprintf("/v1/webhooks/%s", webhookID),
@@ -392,7 +392,7 @@ func TestWebhookCRUDOperations(t *testing.T) {
 	})
 
 	t.Run("Step 13: Verify Webhook is Deleted", func(t *testing.T) {
-		req, err := http.NewRequestWithContext(
+		req, err := newRequest(
 			t.Context(),
 			"GET",
 			"/v1/webhooks",

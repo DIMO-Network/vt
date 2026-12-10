@@ -296,8 +296,10 @@ func runPublisher(ctx context.Context, js jetstream.JetStream, cfg *config, rate
 					select {
 					case <-future.Ok():
 						samples.add(time.Since(t0))
-					case <-future.Err():
-						atomic.AddUint64(errs, 1)
+					case err := <-future.Err():
+						if err != nil {
+							atomic.AddUint64(errs, 1)
+						}
 					}
 				}()
 				continue
