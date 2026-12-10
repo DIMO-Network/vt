@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/vt
   pullPolicy: IfNotPresent
-  tag: a784146
+  tag: 03f8b03
 imagePullSecrets: []
 command:
   - /app
@@ -35,14 +35,9 @@ env:
   DB_MAX_OPEN_CONNECTIONS: '10'
   DB_MAX_IDLE_CONNECTIONS: '3'
   SERVICE_NAME: vt
-  # Callers present a dauth identity token (DPoP) signed in for PUBLIC_URL,
-  # which dauth must list in SIGNIN_ALLOWED_AUDIENCES.
   PUBLIC_URL: https://vt.dev.dimo.zone
   IDENTITY_ISSUER: https://dauth.dev.dimo.zone/signin
   IDENTITY_JWKS_URL: https://dauth.dev.dimo.zone/signin/keys
-  # The org host says what a webhook's owner may read of a vehicle. vt asks it
-  # as VT_DID, which the host must list in ISSUER_DIDS, signing in at dauth
-  # with the key at VT_KEY_FILE (see identity below).
   ORG_HOST_URL: https://org-host.dev.dimo.zone
   DAUTH_URL: https://dauth.dev.dimo.zone
   VT_DID: did:dimo:REPLACE_WITH_VT_DID
@@ -81,8 +76,6 @@ nats:
   credsEnabled: false
   credsSecretKey: dev/vt/nats/creds
   credsMountPath: /etc/nats
-# The P-256 key of VT_DID's #signing method, PEM, pulled from AWS Secrets
-# Manager and mounted where VT_KEY_FILE points.
 identity:
   keySecretKey: dev/vt/identity/key
   keyMountPath: /etc/vt/identity
