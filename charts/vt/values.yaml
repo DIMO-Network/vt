@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/vt
   pullPolicy: IfNotPresent
-  tag: 03f8b03
+  tag: '1520283'
 imagePullSecrets: []
 command:
   - /app
@@ -110,17 +110,16 @@ ports:
   - name: grpc
     containerPort: 8086
     protocol: TCP
-# Public entry on the shared Gateway (templates/httproute.yaml).
 route:
   enabled: true
   hostnames:
-  - vt.dev.dimo.zone
+    - vt.dev.dimo.zone
   paths:
-  - path: /
-    type: PathPrefix
+    - path: /
+      type: PathPrefix
   cors:
     allowOrigins:
-    - '*'
+      - '*'
     allowCredentials: false
 resources:
   limits:
