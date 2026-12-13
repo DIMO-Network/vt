@@ -55,22 +55,10 @@ env:
   MAX_ALLOWED_COOLDOWN_PERIOD: '2592000'
 # Ordered pipeline drain needs > 30s default (see deployment.yaml note).
 terminationGracePeriodSeconds: 120
-ingress:
-  enabled: true
-  className: nginx
-  annotations:
-    nginx.ingress.kubernetes.io/auth-tls-secret: ingress/cf-origin-ca
-    nginx.ingress.kubernetes.io/auth-tls-verify-client: 'on'
-    nginx.ingress.kubernetes.io/enable-cors: 'true'
-    nginx.ingress.kubernetes.io/cors-allow-origin: '*'
-    nginx.ingress.kubernetes.io/limit-rps: '9'
-    external-dns.alpha.kubernetes.io/hostname: vt.dimo.zone
-  hosts:
-    - host: vt.dimo.zone
-      paths:
-        - path: /
-          pathType: ImplementationSpecific
-  tls: []
+# Public entry on the shared Gateway (templates/httproute.yaml).
+route:
+  hostnames:
+  - vt.dimo.zone
 resources:
   limits:
     cpu: 1
