@@ -14,14 +14,18 @@ import "sync"
 // redelivered or DLQ'd; a miss is a harmless duplicate enqueue.
 const defaultEnqueueDedupSize = 64 * 1024
 
-// enqueueKey identifies one webhook enqueue for one specific stream message:
-// the JetStream stream sequence is stable across redeliveries of the same
-// message and never reused within a stream, so (stream, seq, trigger) marks
-// exactly "this webhook was already handed to the dispatcher for this
-// message."
+// enqueueKey identifies one webhook enqueue for one sample of one specific
+// stream message: the JetStream stream sequence is stable across redeliveries
+// of the same message and never reused within a stream, and sample is the
+// signal's or event's index in the message (UnpackSignals/UnpackEvents keep
+// payload order), so (stream, seq, sample, trigger) marks exactly "this
+// webhook was already handed to the dispatcher for this sample of this
+// message." Without sample, a message carrying two samples of one metric
+// could let one sample's mark skip a sibling sample that never enqueued.
 type enqueueKey struct {
 	stream    string
 	seq       uint64
+	sample    int
 	triggerID string
 }
 

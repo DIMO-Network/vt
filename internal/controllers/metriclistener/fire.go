@@ -62,6 +62,7 @@ func fanoutAndFire[E any](
 	evaluate triggerEvalFn[E],
 	build payloadBuilder[E],
 	historyReferenced bool,
+	scope *messageScope,
 ) error {
 	if len(webhooks) == 0 {
 		return nil
@@ -78,19 +79,27 @@ func fanoutAndFire[E any](
 	// ID).
 	meta, hasMeta := vtnats.MsgMetaFromContext(ctx)
 	redelivered := hasMeta && meta.NumDelivered > 1
+	// Marks are message-scoped: the NAK decision is the whole message's, so
+	// a sample whose fanout fully enqueued must still be marked when ANOTHER
+	// sample of the same message backpressures. The handler owns the scope
+	// and flushes it once (messageScope.finish). Without a scope (a direct
+	// call, as in tests) this fanout is the whole message and flushes itself.
+	ownScope := scope == nil
+	if ownScope {
+		scope = newMessageScope()
+	}
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(fanoutLimit)
 	var (
 		mu    sync.Mutex
 		bpErr error
-		marks enqueueMarks
 	)
 	for _, wh := range webhooks {
-		if redelivered && m.enqueued.Contains(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, triggerID: wh.Trigger.ID}) {
+		if redelivered && m.enqueued.Contains(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, sample: scope.sample, triggerID: wh.Trigger.ID}) {
 			continue
 		}
 		group.Go(func() error {
-			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build, historyReferenced, &marks)
+			err := evalAndFire(groupCtx, m, wh, vehicleDID, raw, eval, evaluate, build, historyReferenced, scope)
 			if err == nil {
 				return nil
 			}
@@ -119,24 +128,46 @@ func fanoutAndFire[E any](
 		})
 	}
 	_ = group.Wait() // goroutines only return nil; errors are collected above
-	// Flush the fanout's enqueue marks into the dedup ring ONLY when the
-	// message is about to NAK (adversarial review F3): marks exist solely so
-	// the redelivery skips already-enqueued siblings, and only a NAK'd
-	// message ever redelivers. Marking every enqueue of every message (the
-	// previous behavior) filled the ring with entries no redelivery would
-	// ever read — at sustained load the FIFO eviction churned real marks out
-	// before the ~30s NAK redelivery landed, silently disabling the dedup
-	// exactly when it was needed. An ACK'd fanout leaves the ring untouched.
-	if bpErr != nil {
-		marks.flushInto(m.enqueued)
+	if ownScope {
+		scope.finish(m.enqueued, bpErr)
 	}
 	return bpErr
 }
 
-// enqueueMarks collects the enqueue-dedup keys of one fanout's successful
-// dispatcher hand-offs. Appended concurrently by the fanout's errgroup
-// goroutines; flushed into the listener's ring by fanoutAndFire iff the
-// fanout returns backpressure (the message will NAK and redeliver).
+// messageScope carries one inbound stream message's enqueue marks across its
+// samples' fanouts, plus the index of the sample being fanned out. The marks
+// are shared by every sample of the message; sample differs per fanout.
+type messageScope struct {
+	marks  *enqueueMarks
+	sample int
+}
+
+func newMessageScope() *messageScope {
+	return &messageScope{marks: &enqueueMarks{}}
+}
+
+// forSample returns the scope for the sample at index i of the message,
+// sharing the message's marks.
+func (s *messageScope) forSample(i int) *messageScope {
+	return &messageScope{marks: s.marks, sample: i}
+}
+
+// finish flushes the message's enqueue marks into the dedup ring ONLY when
+// the message is about to NAK, i.e. err carries backpressure (adversarial
+// review F3): marks exist solely so the redelivery skips already-enqueued
+// webhooks, and only a NAK'd message ever redelivers. Marking every enqueue
+// of every message filled the ring with entries no redelivery would ever
+// read; at sustained load the FIFO eviction churned real marks out before
+// the ~30s NAK redelivery landed. An ACK'd message leaves the ring untouched.
+func (s *messageScope) finish(d *enqueueDedup, err error) {
+	if errors.Is(err, vtnats.ErrBackpressure) {
+		s.marks.flushInto(d)
+	}
+}
+
+// enqueueMarks collects the enqueue-dedup keys of one message's successful
+// dispatcher hand-offs. Appended concurrently by the fanouts' errgroup
+// goroutines; flushed into the listener's ring iff the message NAKs.
 type enqueueMarks struct {
 	mu   sync.Mutex
 	keys []enqueueKey
@@ -186,7 +217,7 @@ func evalAndFire[E any](
 	evaluate triggerEvalFn[E],
 	build payloadBuilder[E],
 	historyReferenced bool,
-	marks *enqueueMarks,
+	scope *messageScope,
 ) error {
 	result, err := evaluate(ctx, wh.Trigger, wh.Program, wh.ReferencesPrevious, eval)
 	if err != nil {
@@ -210,5 +241,5 @@ func evalAndFire[E any](
 	if err != nil {
 		return fmt.Errorf("failed to create webhook payload: %w", err)
 	}
-	return m.handleTriggeredWebhook(ctx, wh.Trigger, raw, payload, historyReferenced, marks)
+	return m.handleTriggeredWebhook(ctx, wh.Trigger, raw, payload, historyReferenced, scope)
 }

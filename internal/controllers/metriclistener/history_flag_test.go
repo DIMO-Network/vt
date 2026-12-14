@@ -66,7 +66,7 @@ func TestProcessSingleSignal_HistoryReferencedIsMetricScoped(t *testing.T) {
 			dispatcher:       disp,
 			maxFailureCount:  100,
 		}
-		require.NoError(t, m.processSingleSignal(context.Background(), sig, "did:dimo:veh42"))
+		require.NoError(t, m.processSingleSignal(context.Background(), sig, "did:dimo:veh42", nil))
 		jobs := disp.drain()
 		require.Len(t, jobs, 2)
 		for _, j := range jobs {
@@ -86,7 +86,7 @@ func TestProcessSingleSignal_HistoryReferencedIsMetricScoped(t *testing.T) {
 			dispatcher:       disp,
 			maxFailureCount:  100,
 		}
-		require.NoError(t, m.processSingleSignal(context.Background(), sig, "did:dimo:veh42"))
+		require.NoError(t, m.processSingleSignal(context.Background(), sig, "did:dimo:veh42", nil))
 		jobs := disp.drain()
 		require.Len(t, jobs, 2)
 		for _, j := range jobs {
@@ -113,7 +113,7 @@ func TestProcessSingleEvent_NeverRequestsHistory(t *testing.T) {
 	}
 	ev := vss.Event{Data: vss.EventData{Name: "behavior.harshBraking"}}
 	ev.Subject = "did:erc721:137:0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF:42"
-	require.NoError(t, m.processSingleEvent(context.Background(), ev))
+	require.NoError(t, m.processSingleEvent(context.Background(), ev, nil))
 	jobs := disp.drain()
 	require.Len(t, jobs, 1)
 	require.False(t, jobs[0].HistoryReferenced, "signal_history is never read on the event path; the write must be skipped")

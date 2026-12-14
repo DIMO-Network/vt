@@ -511,10 +511,10 @@ retryLoop:
 	}
 	// Third outcome (adversarial review F1): the receiver rate limited us.
 	// Neither a success nor a failure - no FailureCount bookkeeping in
-	// either direction, no breaker feed. The fire is dropped for this
-	// delivery (receiver-requested shed); receiver-side dedup by the
-	// deterministic webhook ID plus at-least-once redelivery upstream may
-	// still retry the whole message.
+	// either direction, no breaker feed. The fire is dropped for good
+	// (receiver-requested shed): the inbound message was acked once the job
+	// was enqueued, so nothing redelivers it. The drop is counted under
+	// vt_dispatcher_delivery_total{outcome="rate_limited"}.
 	if errors.Is(lastErr, webhooksender.ErrRateLimited) {
 		d.onRateLimited(j, lastErr)
 		deliveryTotal.WithLabelValues("rate_limited").Inc()

@@ -61,7 +61,7 @@ func TestFanoutAndFire_AttemptsAllSiblingsOnBackpressure(t *testing.T) {
 	m := &MetricListener{dispatcher: disp, maxFailureCount: 100}
 
 	err := fanoutAndFire(context.Background(), m, threeWebhooks(), "did:dimo:veh42",
-		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false)
+		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false, nil)
 
 	require.Error(t, err, "backpressure must still propagate so the message NAKs")
 	assert.True(t, errors.Is(err, vtnats.ErrBackpressure))
@@ -87,7 +87,7 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 	// First delivery: A and C enqueue, B hits the full queue -> NAK.
 	ctx1 := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 7, NumDelivered: 1})
 	err := fanoutAndFire(ctx1, m, threeWebhooks(), "did:dimo:veh42",
-		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false)
+		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false, nil)
 	require.Error(t, err)
 	require.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
 
@@ -108,7 +108,7 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 	disp.mu.Unlock()
 	ctx2 := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 7, NumDelivered: 2})
 	err = fanoutAndFire(ctx2, m, threeWebhooks(), "did:dimo:veh42",
-		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false)
+		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"B"}, disp.attempted(), "redelivery must skip already-enqueued siblings")
 
@@ -119,7 +119,7 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 	disp.mu.Unlock()
 	ctx3 := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 8, NumDelivered: 1})
 	require.NoError(t, fanoutAndFire(ctx3, m, threeWebhooks(), "did:dimo:veh42",
-		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false))
+		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false, nil))
 	assert.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
 }
 
@@ -140,7 +140,7 @@ func TestFanoutAndFire_AckedFanoutLeavesRingUnmarked(t *testing.T) {
 
 	ctx := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 42, NumDelivered: 1})
 	require.NoError(t, fanoutAndFire(ctx, m, threeWebhooks(), "did:dimo:veh42",
-		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false))
+		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false, nil))
 	require.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
 
 	for _, id := range []string{"A", "B", "C"} {
@@ -171,4 +171,90 @@ func TestEnqueueDedup_Bounded(t *testing.T) {
 	// Re-adding an existing key is a no-op, not a duplicate slot.
 	d.Add(k3)
 	assert.True(t, d.Contains(k2))
+}
+
+// scriptedDispatcher fails Enqueue for the trigger IDs in fail at call time.
+// The test changes fail between samples; samples fan out one after another.
+type scriptedDispatcher struct {
+	mu       sync.Mutex
+	fail     map[string]bool
+	attempts []string
+}
+
+func (d *scriptedDispatcher) Enqueue(_ context.Context, j webhookdispatcher.Job) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.attempts = append(d.attempts, j.Trigger.ID)
+	if d.fail[j.Trigger.ID] {
+		return webhookdispatcher.ErrQueueFull
+	}
+	return nil
+}
+
+func (d *scriptedDispatcher) script(fail ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.fail = map[string]bool{}
+	for _, id := range fail {
+		d.fail[id] = true
+	}
+	d.attempts = nil
+}
+
+func (d *scriptedDispatcher) attempted() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.attempts...)
+}
+
+// fanoutSamples fans out each sample of one message under a shared scope and
+// finishes the scope as HandleSignalPayload does, returning per-sample
+// attempts. fails[i] lists the triggers whose enqueue fails for sample i.
+func fanoutSamples(t *testing.T, m *MetricListener, disp *scriptedDispatcher, meta vtnats.MsgMeta, fails ...[]string) [][]string {
+	t.Helper()
+	ctx := vtnats.WithMsgMeta(context.Background(), meta)
+	scope := newMessageScope()
+	attempts := make([][]string, len(fails))
+	var errs error
+	for i, fail := range fails {
+		disp.script(fail...)
+		errs = errors.Join(errs, fanoutAndFire(ctx, m, threeWebhooks(), "did:dimo:veh42",
+			json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false, scope.forSample(i)))
+		attempts[i] = disp.attempted()
+	}
+	scope.finish(m.enqueued, errs)
+	return attempts
+}
+
+// Marks are message-scoped: when one sample of a message backpressures, the
+// whole message NAKs, so a sibling sample whose fanout fully enqueued must be
+// skipped on the redelivery too, not re-fired.
+func TestHandleMessage_RedeliverySkipsFullyEnqueuedSiblingSample(t *testing.T) {
+	t.Parallel()
+	disp := &scriptedDispatcher{}
+	m := &MetricListener{dispatcher: disp, enqueued: newEnqueueDedup(1024), maxFailureCount: 100}
+
+	// Delivery 1: sample 0 enqueues everything; sample 1 hits a full queue on B.
+	fanoutSamples(t, m, disp, vtnats.MsgMeta{Stream: "SIG", StreamSeq: 9, NumDelivered: 1}, nil, []string{"B"})
+
+	// Delivery 2, queue drained: sample 0 has nothing left, sample 1 only B.
+	got := fanoutSamples(t, m, disp, vtnats.MsgMeta{Stream: "SIG", StreamSeq: 9, NumDelivered: 2}, nil, nil)
+	assert.Empty(t, got[0], "a sample that fully enqueued must not re-fire when a sibling sample NAKs the message")
+	assert.Equal(t, []string{"B"}, got[1])
+}
+
+// Marks carry the sample index: two samples of one metric in one message must
+// not skip each other's failed webhooks on the redelivery.
+func TestHandleMessage_MarksAreKeyedBySample(t *testing.T) {
+	t.Parallel()
+	disp := &scriptedDispatcher{}
+	m := &MetricListener{dispatcher: disp, enqueued: newEnqueueDedup(1024), maxFailureCount: 100}
+
+	// Delivery 1: sample 0 fails B, sample 1 fails A.
+	fanoutSamples(t, m, disp, vtnats.MsgMeta{Stream: "SIG", StreamSeq: 11, NumDelivered: 1}, []string{"B"}, []string{"A"})
+
+	// Delivery 2: each sample retries exactly the webhook it failed.
+	got := fanoutSamples(t, m, disp, vtnats.MsgMeta{Stream: "SIG", StreamSeq: 11, NumDelivered: 2}, nil, nil)
+	assert.Equal(t, []string{"B"}, got[0], "sample 0 must retry B even though sample 1 enqueued B")
+	assert.Equal(t, []string{"A"}, got[1], "sample 1 must retry A even though sample 0 enqueued A")
 }

@@ -31,12 +31,14 @@ func (m *MetricListener) HandleSignalPayload(ctx context.Context, payload []byte
 		return fmt.Errorf("signal subject %q is not a DID", vehicleDID)
 	}
 
+	scope := newMessageScope()
 	var errs error
-	for _, sig := range sigs {
-		if err := m.processSingleSignal(ctx, sig, vehicleDID); err != nil {
+	for i, sig := range sigs {
+		if err := m.processSingleSignal(ctx, sig, vehicleDID, scope.forSample(i)); err != nil {
 			errs = errors.Join(errs, err)
 		}
 	}
+	scope.finish(m.enqueued, errs)
 	return errs
 }
 
@@ -51,7 +53,7 @@ func inferSignalValueType(sig vss.Signal) string {
 	return signals.NumberType
 }
 
-func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal, vehicleDID string) error {
+func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal, vehicleDID string, scope *messageScope) error {
 	// Subscriber check first. Most signals in the firehose have no matching
 	// webhook, so look that up before spending anything per-signal - the JSON
 	// marshal of the raw snapshot in particular is pure waste on a signal
@@ -78,7 +80,7 @@ func (m *MetricListener) processSingleSignal(ctx context.Context, sig vss.Signal
 	}
 	return fanoutAndFire(ctx, m, webhooks, vehicleDID, rawPayload, eval,
 		m.triggerEvaluator.EvaluateSignalTrigger, m.createSignalPayload,
-		anyReferencesPrevious(webhooks))
+		anyReferencesPrevious(webhooks), scope)
 }
 
 func (m *MetricListener) createSignalPayload(trigger *models.Trigger, sigEval *triggerevaluator.SignalEvaluationData) (*cloudevent.CloudEvent[webhook.WebhookPayload], error) {

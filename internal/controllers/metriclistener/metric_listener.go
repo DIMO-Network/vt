@@ -110,11 +110,11 @@ func NewMetricsListener(wc WebhookCache,
 // then we Enqueue. ErrQueueFull bubbles back to the JetStream handler which
 // nak's it with the long backpressure delay. historyReferenced flags whether
 // the signal_history baseline write has any reader on this metric (see
-// anyReferencesPrevious). marks collects the successful enqueue for this
-// fanout; fanoutAndFire flushes it into the dedup ring only if the message
-// ends up NAK'ing (adversarial review F3 - an ACK'd message never
+// anyReferencesPrevious). scope collects the successful enqueue for this
+// sample of the message; the message's handler flushes it into the dedup ring
+// only if the message ends up NAK'ing (adversarial review F3 - an ACK'd message never
 // redelivers, so its marks would only churn the ring).
-func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload], historyReferenced bool, marks *enqueueMarks) error {
+func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload], historyReferenced bool, scope *messageScope) error {
 	if !m.ShouldAttemptWebhook(trigger) {
 		return nil
 	}
@@ -138,8 +138,8 @@ func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *mo
 	// Collected at enqueue - not delivery - because enqueue is the point past
 	// which the dispatcher owns the job and re-running the fanout would
 	// duplicate it.
-	if meta, ok := vtnats.MsgMetaFromContext(ctx); ok && marks != nil {
-		marks.add(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, triggerID: trigger.ID})
+	if meta, ok := vtnats.MsgMetaFromContext(ctx); ok && scope != nil {
+		scope.marks.add(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, sample: scope.sample, triggerID: trigger.ID})
 	}
 	return nil
 }
