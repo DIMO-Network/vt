@@ -22,7 +22,6 @@ import (
 	"github.com/DIMO-Network/vt/internal/config"
 	"github.com/DIMO-Network/vt/internal/db/migrations"
 	vtnats "github.com/DIMO-Network/vt/internal/nats"
-	"github.com/DIMO-Network/vt/internal/safetransport"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
 	"golang.org/x/sync/errgroup"
@@ -84,14 +83,6 @@ func main() {
 	// when we're about to start the service.
 	if err := settings.Validate(); err != nil {
 		log.Fatalf("settings.Validate: %s", err)
-	}
-
-	// DEV/TEST ONLY: relax the SSRF guard so webhooks can be delivered to
-	// private/loopback sinks (local din -> dq -> vt end-to-end). Secure by
-	// default; loud warning if enabled so it can never slip into prod unseen.
-	safetransport.SetAllowPrivateTargets(settings.WebhookAllowPrivateTargets)
-	if settings.WebhookAllowPrivateTargets {
-		logger.Warn().Msg("WEBHOOK_ALLOW_PRIVATE_TARGETS=true: SSRF guard disabled, webhooks may dial private/loopback addresses. DEV/TEST ONLY - never enable in production.")
 	}
 
 	monApp := monserver.NewMonitoringServer(&logger, settings.EnablePprof)

@@ -89,29 +89,35 @@ type WebhookSender struct {
 	client *http.Client
 }
 
-// NewWebhookSender creates a WebhookSender with an http.Client tuned for
-// high-throughput webhook dispatch. The default transport is replaced so
-// the keep-alive pool can actually sustain bursts to popular receivers -
-// Go's MaxIdleConnsPerHost=2 default forces a new TCP+TLS handshake on the
-// third concurrent request, which dominates per-fire latency at any real
-// production rate. Pass a non-nil client to override (used by tests).
+// NewClient returns the HTTP client for webhook delivery: policy's
+// SSRF-guarded client (dial-time address check, no proxy, capped redirects)
+// with a transport tuned for high-throughput dispatch. Go's
+// MaxIdleConnsPerHost=2 default forces a new TCP+TLS handshake on the third
+// concurrent request to a receiver, which dominates per-fire latency at any
+// real production rate, so the keep-alive pool is widened.
+func NewClient(policy *safetransport.Policy) *http.Client {
+	client := policy.Client(defaultWebhookTimeout)
+	tune(client.Transport.(*http.Transport))
+	return client
+}
+
+// NewWebhookSender creates a WebhookSender. A nil client gets an SSRF-guarded
+// client that blocks every internal address range. A non-nil client is used
+// as is; production callers should build it with NewClient.
 func NewWebhookSender(client *http.Client) *WebhookSender {
 	if client == nil {
-		client = &http.Client{
-			Timeout:   defaultWebhookTimeout,
-			Transport: defaultTransport(),
-		}
+		client = NewClient(safetransport.Strict())
 	}
 	return &WebhookSender{
 		client: client,
 	}
 }
 
-// defaultTransport returns the production-tuned http.Transport. We keep a
-// generous per-host pool because a single popular receiver may handle many
-// triggers across many vehicles, all from the same pod.
-func defaultTransport() *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
+// tune applies the production pool settings to t. We keep a generous
+// per-host pool because a single popular receiver may handle many triggers
+// across many vehicles, all from the same pod. The dialer and proxy settings
+// installed by safetransport are left untouched.
+func tune(t *http.Transport) {
 	t.MaxIdleConns = 1024
 	t.MaxIdleConnsPerHost = 64
 	t.MaxConnsPerHost = 0 // 0 = unlimited; pool will reuse, not block
@@ -120,10 +126,6 @@ func defaultTransport() *http.Transport {
 	t.ResponseHeaderTimeout = 20 * time.Second
 	t.ExpectContinueTimeout = 1 * time.Second
 	t.ForceAttemptHTTP2 = true
-	// SSRF guard: webhook targets are developer-supplied, so refuse to dial
-	// internal/loopback/metadata addresses (also defends against DNS
-	// rebinding since the check runs per-dial on the resolved IP).
-	return safetransport.Guard(t)
 }
 
 // SendWebhook sends a webhook notification to the specified trigger

@@ -155,7 +155,16 @@ definitions:
           or "Disabled").
         type: string
       targetURL:
-        description: TargetURL updates the HTTPS endpoint that will receive callbacks.
+        description: |-
+          TargetURL updates the HTTPS endpoint that will receive callbacks.
+          Changing it requires VerificationToken: the new endpoint is verified
+          the same way as during registration before the change is saved.
+        type: string
+      verificationToken:
+        description: |-
+          VerificationToken is the token the new TargetURL must echo back during verification.
+          Required when TargetURL differs from the current target URL; ignored otherwise.
+        example: "1234567890"
         type: string
     type: object
   internal_controllers_webhook.UpdateWebhookResponse:
@@ -328,8 +337,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: Updates the configuration of a webhook by its ID. The failure count
-        is reset to 0 when updating a webhook.
+      description: |-
+        Updates the configuration of a webhook by its ID. Only the fields provided are changed. The failure count is reset to 0 when updating a webhook.
+        Changing targetURL requires verificationToken: the new URL is verified exactly as during registration (a POST that must return 200 with the token as the body) before the change is saved. Sending the current targetURL unchanged needs no token.
       parameters:
       - description: Webhook ID
         in: path
@@ -350,7 +360,8 @@ paths:
           schema:
             $ref: '#/definitions/internal_controllers_webhook.UpdateWebhookResponse'
         "400":
-          description: Invalid request payload
+          description: Invalid request payload or target URL, missing verificationToken
+            for a targetURL change, or failed verification
         "404":
           description: Webhook not found
         "500":

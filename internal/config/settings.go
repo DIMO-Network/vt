@@ -66,13 +66,11 @@ type Settings struct {
 	// plaintext when the stored value doesn't look encrypted.
 	SigningSecretKeyHex string `env:"SIGNING_SECRET_KEY_HEX"`
 
-	// WebhookAllowPrivateTargets disables the SSRF guard on the webhook
-	// verification probe and delivery client so private/loopback targets can
-	// be dialed. DEV/TEST ONLY - it lets local end-to-end runs deliver to a
-	// sink on 127.0.0.1. Leaving it false (the default) is required in
-	// production; true would let a developer point a webhook at the cluster's
-	// internal network or the cloud metadata endpoint.
-	WebhookAllowPrivateTargets bool `env:"WEBHOOK_ALLOW_PRIVATE_TARGETS"`
+	// WebhookAllowedCIDRs exempts these ranges (e.g. "127.0.0.0/8") from the
+	// SSRF guard on webhook targets, which otherwise refuses loopback,
+	// private, link-local and other internal addresses. Leave empty in
+	// deployed environments; it exists for tests and local development.
+	WebhookAllowedCIDRs []string `env:"WEBHOOK_ALLOWED_CIDRS" envSeparator:","`
 
 	NATS NATSSettings `envPrefix:"NATS_"`
 	// Env prefix kept as NATS_DISPATCHER_*, NATS_AUDIT_*, CACHE_* so the

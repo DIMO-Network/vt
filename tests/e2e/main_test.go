@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/DIMO-Network/vt/internal/config"
-	"github.com/DIMO-Network/vt/internal/safetransport"
 	"github.com/DIMO-Network/vt/tests"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -54,11 +53,6 @@ func TestMain(m *testing.M) {
 		tlsCfg.InsecureSkipVerify = true //nolint:gosec // test-only: allow self-signed cert from httptest server
 		transport.TLSClientConfig = tlsCfg
 	}
-	// The webhook verification probe and delivery client are SSRF-guarded and
-	// refuse to dial loopback. The e2e receivers run on 127.0.0.1, so relax the
-	// guard for the test binary (mirrors WEBHOOK_ALLOW_PRIVATE_TARGETS in dev).
-	safetransport.SetAllowPrivateTargets(true)
-
 	code := m.Run()
 
 	// Tear down the shared services once, after every test has finished. Keeping
@@ -98,6 +92,8 @@ func GetTestServices(t *testing.T) *TestServices {
 			PublicURL: publicURL,
 			DID:       vtDID,
 			Cache:     config.CacheSettings{DebounceTime: -1},
+			// The webhook receivers are httptest servers on loopback.
+			WebhookAllowedCIDRs: []string{"127.0.0.0/8", "::1/128"},
 		}
 
 		// Setup services

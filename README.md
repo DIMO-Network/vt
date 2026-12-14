@@ -107,7 +107,7 @@ To register a webhook, make a POST request to `/v1/webhooks` with the following 
 - `metricName`: The signal/event name to monitor (e.g., `"vss.speed"`, `"behavior.harshBraking"`)
 - `condition`: A CEL expression that determines when the webhook fires
 - `coolDownPeriod`: Minimum seconds between successive webhook calls
-- `targetURL`: HTTPS endpoint that will receive webhook notifications
+- `targetURL`: HTTPS endpoint that will receive webhook notifications. It must be reachable on the public internet: URLs whose host is, or resolves to, a loopback, private (RFC 1918), carrier-grade NAT, link-local (including `169.254.169.254`), unique-local IPv6 or other reserved address are rejected with `400`, as are URLs with credentials (`user:pass@`). The same rule is enforced on every delivery at connect time, so a hostname later re-pointed at an internal address fails delivery. Deliveries follow at most 3 redirects and never from `https` to `http`.
 - `verificationToken`: Token your endpoint must return during verification
 
 #### Optional Fields
@@ -267,6 +267,19 @@ Before accepting a webhook registration, the API verifies your endpoint:
 1. Sends a POST request to your targetURL with `{"verification": "test"}`
 2. Expects a 200 response containing your verification token
 3. Registration fails if verification doesn't succeed within 10 seconds
+
+### Updating a Webhook
+
+`PUT /v1/webhooks/{webhookId}` changes only the fields you send (`condition`, `coolDownPeriod`, `targetURL`, `status`, `description`, `displayName`). A webhook can only be read, updated, deleted or (un)subscribed by its owner; anyone else gets `404`.
+
+Changing `targetURL` requires `verificationToken`. The new URL must pass the same URL rules and the same verification as registration before the change is saved; if it does not, the request fails with `400` and the webhook keeps its current URL. Sending the current `targetURL` unchanged, or not sending it, needs no token.
+
+```json
+{
+  "targetURL": "https://example.com/new-webhook",
+  "verificationToken": "your-verification-token"
+}
+```
 
 ### Webhook Payload
 
