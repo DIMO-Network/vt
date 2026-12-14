@@ -9,15 +9,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/DIMO-Network/server-garage/pkg/fibercommon"
 	"github.com/DIMO-Network/vt/internal/auth"
 	"github.com/DIMO-Network/vt/internal/db/models"
+	"github.com/DIMO-Network/vt/internal/safetransport"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/signals"
 	"github.com/aarondl/null/v8"
@@ -39,18 +43,6 @@ func TestMain(m *testing.M) {
 		}
 		tlsCfg.InsecureSkipVerify = true //nolint:gosec // test-only: allow self-signed cert from httptest server
 		transport.TLSClientConfig = tlsCfg
-	}
-
-	// The registration verification probe normally uses an SSRF-guarded
-	// client that refuses to dial loopback. Tests point webhooks at httptest
-	// servers on loopback, so swap in an unguarded client that also trusts
-	// the self-signed test cert. The SSRF guard is covered by safetransport's
-	// own tests.
-	verifyClient = &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test-only
-		},
 	}
 
 	flag.Parse()
@@ -239,6 +231,182 @@ func TestWebhookController_RegisterWebhook(t *testing.T) {
 		defer resp.Body.Close() //nolint:errcheck // fine for tests
 
 		assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
+	})
+}
+
+func TestWebhookController_RegisterWebhook_SSRF(t *testing.T) {
+	t.Parallel()
+
+	var hits atomic.Int32
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "test-token")
+	}))
+	defer tlsServer.Close()
+	_, port, err := net.SplitHostPort(tlsServer.Listener.Addr().String())
+	require.NoError(t, err)
+
+	tests := []struct {
+		name      string
+		targetURL string
+		wantMsg   string
+	}{
+		{"not https", "http://example.com/hook", "must be HTTPS"},
+		{"credentials in URL", "https://user:pass@example.com/hook", "must not contain credentials"},
+		{"RFC 1918 literal", "https://10.0.64.189:3000/hook", "public internet address"},
+		{"cloud metadata literal", "https://169.254.169.254/latest/meta-data", "public internet address"},
+		{"loopback literal", "https://127.0.0.1:" + port, "public internet address"},
+		{"IPv6 loopback literal", "https://[::1]:8443/hook", "public internet address"},
+		{"IPv4-mapped IPv6 loopback", "https://[::ffff:127.0.0.1]:8443/hook", "public internet address"},
+		{"NAT64 of RFC 1918", "https://[64:ff9b::a00:1]/hook", "public internet address"},
+		{"CGNAT literal", "https://100.64.0.1/hook", "public internet address"},
+		{"unspecified address", "https://0.0.0.0:8080/hook", "public internet address"},
+		{"hostname resolving to private IP", "https://internal.example/hook", "public internet address"},
+		{"hostname resolving to metadata IP", "https://metadata.example/hook", "public internet address"},
+		{"hostname with any private IP", "https://cluster.example/hook", "public internet address"},
+		{"unresolvable hostname", "https://nope.example/hook", "could not be resolved"},
+		// Passes the registration check (fake DNS says public), but the dialer
+		// sees the real 127.0.0.1 and refuses the verification request.
+		{"DNS rebinding caught at dial time", "https://localhost:" + port, "public internet address"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// No allowlist: production behaviour.
+			controller, _, _ := newWebhookControllerWithAllowlist(t, nil)
+			app := newApp()
+			app.Use(tokenInjector("did:dimo:owner1234567890abcdef"))
+			app.Post("/webhooks", controller.RegisterWebhook)
+
+			payload := RegisterWebhookRequest{
+				Service:           triggersrepo.ServiceSignal,
+				MetricName:        "vss.speed",
+				Condition:         "valueNumber > 55",
+				CoolDownPeriod:    30,
+				TargetURL:         tt.targetURL,
+				Status:            "enabled",
+				VerificationToken: "test-token",
+			}
+			body, _ := json.Marshal(payload)
+			req := httptest.NewRequest(http.MethodPost, "/webhooks", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			defer resp.Body.Close() //nolint:errcheck // fine for tests
+
+			respBody, _ := io.ReadAll(resp.Body)
+			assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode, string(respBody))
+			assert.True(t, strings.Contains(string(respBody), tt.wantMsg), "body %q should contain %q", respBody, tt.wantMsg)
+		})
+	}
+
+	assert.Zero(t, hits.Load(), "no request may reach the loopback server")
+}
+
+func TestWebhookController_RegisterWebhook_TruncatesEchoedToken(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("A", 3000) + "SECRET-TAIL"
+	testServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, long)
+	}))
+	defer testServer.Close()
+
+	controller, _, _ := newWebhookControllerAndMocks(t)
+	app := newApp()
+	app.Use(tokenInjector("did:dimo:owner1234567890abcdef"))
+	app.Post("/webhooks", controller.RegisterWebhook)
+
+	payload := RegisterWebhookRequest{
+		Service:           triggersrepo.ServiceSignal,
+		MetricName:        "vss.speed",
+		Condition:         "valueNumber > 55",
+		CoolDownPeriod:    30,
+		TargetURL:         testServer.URL,
+		Status:            "enabled",
+		VerificationToken: "expected-token",
+	}
+	body, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/webhooks", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close() //nolint:errcheck // fine for tests
+
+	respBody, _ := io.ReadAll(resp.Body)
+	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(respBody), "verification token mismatch")
+	assert.NotContains(t, string(respBody), "SECRET-TAIL")
+	assert.NotContains(t, string(respBody), strings.Repeat("A", 257), "at most 256 chars of the response may be echoed")
+}
+
+func TestWebhookController_UpdateWebhook_SSRF(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		targetURL string
+	}{
+		{"RFC 1918 literal", "https://10.0.30.233:8080/hook"},
+		{"cloud metadata literal", "https://169.254.169.254/latest/meta-data"},
+		{"hostname resolving to private IP", "https://internal.example/hook"},
+		{"credentials in URL", "https://user:pass@example.com/hook"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			controller, mockRepo, _ := newWebhookControllerWithAllowlist(t, nil)
+			app := newApp()
+			app.Use(tokenInjector("did:dimo:owner1234567890abcdef"))
+			app.Put("/webhooks/:webhookId", controller.UpdateWebhook)
+
+			triggerID := uuid.New().String()
+			mockRepo.EXPECT().
+				GetTriggerByIDAndOwner(gomock.Any(), triggerID, gomock.Any()).
+				Return(&models.Trigger{ID: triggerID, TargetURI: "https://example.com/webhook"}, nil).
+				Times(1)
+			// UpdateTrigger must not be called.
+
+			targetURL := tt.targetURL
+			body, _ := json.Marshal(UpdateWebhookRequest{TargetURL: &targetURL})
+			req := httptest.NewRequest(http.MethodPut, "/webhooks/"+triggerID, bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			defer resp.Body.Close() //nolint:errcheck // fine for tests
+			assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
+		})
+	}
+
+	t.Run("public hostname accepted", func(t *testing.T) {
+		t.Parallel()
+		controller, mockRepo, mockCache := newWebhookControllerWithAllowlist(t, nil)
+		app := newApp()
+		app.Use(tokenInjector("did:dimo:owner1234567890abcdef"))
+		app.Put("/webhooks/:webhookId", controller.UpdateWebhook)
+
+		triggerID := uuid.New().String()
+		mockRepo.EXPECT().
+			GetTriggerByIDAndOwner(gomock.Any(), triggerID, gomock.Any()).
+			Return(&models.Trigger{ID: triggerID, TargetURI: "https://example.com/webhook"}, nil).
+			Times(1)
+		mockRepo.EXPECT().UpdateTrigger(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+		mockCache.EXPECT().ScheduleRefresh(gomock.Any()).Times(1)
+
+		targetURL := "https://example.com/new-hook"
+		body, _ := json.Marshal(UpdateWebhookRequest{TargetURL: &targetURL})
+		req := httptest.NewRequest(http.MethodPut, "/webhooks/"+triggerID, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		defer resp.Body.Close() //nolint:errcheck // fine for tests
+		assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 	})
 }
 
@@ -474,11 +642,40 @@ func newApp() *fiber.App {
 	return app
 }
 
+// testResolver is a fixed DNS table so URL validation needs no network.
+type testResolver map[string][]netip.Addr
+
+func (r testResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
+	addrs, ok := r[host]
+	if !ok {
+		return nil, fmt.Errorf("lookup %s: no such host", host)
+	}
+	return addrs, nil
+}
+
+var testDNS = testResolver{
+	"example.com":      {netip.MustParseAddr("93.184.215.14")},
+	"internal.example": {netip.MustParseAddr("10.0.64.189")},
+	"metadata.example": {netip.MustParseAddr("169.254.169.254")},
+	"cluster.example":  {netip.MustParseAddr("172.20.0.10"), netip.MustParseAddr("93.184.215.14")},
+	// "localhost" claims a public address here but the dialer resolves the
+	// real one (127.0.0.1): simulates DNS rebinding after validation.
+	"localhost": {netip.MustParseAddr("93.184.215.14")},
+}
+
+// newWebhookControllerAndMocks returns a controller whose policy allows
+// loopback, so the httptest servers can stand in for public endpoints.
 func newWebhookControllerAndMocks(t *testing.T) (*WebhookController, *MockRepository, *MockWebhookCache) {
+	return newWebhookControllerWithAllowlist(t, []string{"127.0.0.0/8"})
+}
+
+func newWebhookControllerWithAllowlist(t *testing.T, allowedCIDRs []string) (*WebhookController, *MockRepository, *MockWebhookCache) {
 	ctrl := gomock.NewController(t)
 	mockRepo := NewMockRepository(ctrl)
 	mockCache := NewMockWebhookCache(ctrl)
-	controller, err := NewWebhookController(mockRepo, mockCache, 0)
+	policy, err := safetransport.NewPolicy(allowedCIDRs, safetransport.WithResolver(testDNS))
+	require.NoError(t, err)
+	controller, err := NewWebhookController(mockRepo, mockCache, 0, policy)
 	require.NoError(t, err)
 	return controller, mockRepo, mockCache
 }

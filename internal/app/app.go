@@ -18,6 +18,7 @@ import (
 	"github.com/DIMO-Network/vt/internal/controllers/metriclistener"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	vtnats "github.com/DIMO-Network/vt/internal/nats"
+	"github.com/DIMO-Network/vt/internal/safetransport"
 	"github.com/DIMO-Network/vt/internal/services/auditqueue"
 	"github.com/DIMO-Network/vt/internal/services/cachebroadcast"
 	"github.com/DIMO-Network/vt/internal/services/configaudit"
@@ -76,6 +77,16 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 		ErrorTTL:   settings.AuthorizeErrorCacheTTL,
 	})
 
+	// One SSRF policy for everything that calls developer-supplied URLs:
+	// registration checks, the verification probe and webhook delivery.
+	urlPolicy, err := safetransport.NewPolicy(settings.WebhookAllowedCIDRs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create webhook URL policy: %w", err)
+	}
+	if len(settings.WebhookAllowedCIDRs) > 0 {
+		logger.Warn().Strs("cidrs", settings.WebhookAllowedCIDRs).Msg("Webhook SSRF guard allowlist is set; these internal ranges are reachable by webhooks.")
+	}
+
 	repo := triggersrepo.NewRepository(store.DBS().Writer.DB)
 	if hexKey := strings.TrimSpace(settings.SigningSecretKeyHex); hexKey != "" {
 		key, err := hex.DecodeString(hexKey)
@@ -130,7 +141,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 				return nil, fmt.Errorf("failed to open signal-history bucket: %w", err)
 			}
 			stateStore := triggerstate.New(stateKV, historyKV)
-			webhookSender := webhooksender.NewWebhookSender(nil)
+			webhookSender := webhooksender.NewWebhookSender(webhooksender.NewClient(urlPolicy))
 			maxFailureCount := int(settings.MaxWebhookFailureCount)
 			if maxFailureCount < 1 {
 				maxFailureCount = 1
@@ -205,7 +216,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 		}
 	}
 
-	app, err := CreateFiberApp(logger, repo, webhookCache, accessChecker, settings, natsClient)
+	app, err := CreateFiberApp(logger, repo, webhookCache, accessChecker, urlPolicy, settings, natsClient)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create fiber app: %w", err)
 	}
@@ -224,6 +235,7 @@ func CreateServers(ctx context.Context, settings *config.Settings, logger zerolo
 func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 	webhookCache *webhookcache.WebhookCache,
 	accessChecker webhook.AccessChecker,
+	urlPolicy *safetransport.Policy,
 	settings *config.Settings,
 	natsClient *vtnats.Client) (*fiber.App, error) {
 
@@ -250,7 +262,7 @@ func CreateFiberApp(logger zerolog.Logger, repo *triggersrepo.Repository,
 
 	// Register Webhook routes.
 	audit := configaudit.New(natsClient)
-	webhookController, err := webhook.NewWebhookController(repo, webhookCache, settings.MaxAllowedCooldownPeriod)
+	webhookController, err := webhook.NewWebhookController(repo, webhookCache, settings.MaxAllowedCooldownPeriod, urlPolicy)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create webhook controller: %w", err)
 	}
