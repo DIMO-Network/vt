@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -117,7 +116,7 @@ type snapshotRecordingState struct {
 	histories []json.RawMessage
 }
 
-func (s *snapshotRecordingState) RecordFire(_ context.Context, _, _ string, _ cloudevent.ERC721DID, _ time.Time, stateSnapshot, historySnapshot json.RawMessage) error {
+func (s *snapshotRecordingState) RecordFire(_ context.Context, _, _ string, _ string, _ time.Time, stateSnapshot, historySnapshot json.RawMessage) error {
 	s.mu.Lock()
 	s.states = append(s.states, stateSnapshot)
 	s.histories = append(s.histories, historySnapshot)

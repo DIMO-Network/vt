@@ -133,7 +133,7 @@ func TestQueueCountsAckAfterTimeoutAsPublished(t *testing.T) {
 	runQueue(t, q)
 
 	for i := 0; i < n; i++ {
-		require.True(t, q.Submit(Entry{DevLicense: "0xa", Record: []byte("{}")}))
+		require.True(t, q.Submit(Entry{Owner: "0xa", Record: []byte("{}")}))
 	}
 	require.Eventually(t, func() bool {
 		return testutil.ToFloat64(publishedTotal)+testutil.ToFloat64(failedTotal) >= publishedBefore+failedBefore+n

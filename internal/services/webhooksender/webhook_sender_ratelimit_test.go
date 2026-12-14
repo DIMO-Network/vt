@@ -74,3 +74,9 @@ func TestParseRetryAfter(t *testing.T) {
 	_, ok = parseRetryAfter("not-a-value")
 	assert.False(t, ok)
 }
+
+// unguardedClient is a plain client for httptest servers on loopback, which
+// the SSRF-guarded default client refuses.
+func unguardedClient() *http.Client {
+	return &http.Client{Timeout: defaultWebhookTimeout}
+}

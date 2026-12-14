@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	vtnats "github.com/DIMO-Network/vt/internal/nats"
 	"github.com/DIMO-Network/vt/internal/services/triggerevaluator"
@@ -61,7 +60,7 @@ func TestFanoutAndFire_AttemptsAllSiblingsOnBackpressure(t *testing.T) {
 	disp := &selectiveDispatcher{failID: "B", failErr: webhookdispatcher.ErrQueueFull}
 	m := &MetricListener{dispatcher: disp, maxFailureCount: 100}
 
-	err := fanoutAndFire(context.Background(), m, threeWebhooks(), cloudevent.ERC721DID{},
+	err := fanoutAndFire(context.Background(), m, threeWebhooks(), "did:dimo:veh42",
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false)
 
 	require.Error(t, err, "backpressure must still propagate so the message NAKs")
@@ -87,7 +86,7 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 
 	// First delivery: A and C enqueue, B hits the full queue -> NAK.
 	ctx1 := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 7, NumDelivered: 1})
-	err := fanoutAndFire(ctx1, m, threeWebhooks(), cloudevent.ERC721DID{},
+	err := fanoutAndFire(ctx1, m, threeWebhooks(), "did:dimo:veh42",
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false)
 	require.Error(t, err)
 	require.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
@@ -108,7 +107,7 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 	disp.failErr = nil // queue drained; B succeeds now
 	disp.mu.Unlock()
 	ctx2 := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 7, NumDelivered: 2})
-	err = fanoutAndFire(ctx2, m, threeWebhooks(), cloudevent.ERC721DID{},
+	err = fanoutAndFire(ctx2, m, threeWebhooks(), "did:dimo:veh42",
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"B"}, disp.attempted(), "redelivery must skip already-enqueued siblings")
@@ -119,7 +118,7 @@ func TestFanoutAndFire_RedeliverySkipsAlreadyEnqueued(t *testing.T) {
 	disp.attempts = nil
 	disp.mu.Unlock()
 	ctx3 := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 8, NumDelivered: 1})
-	require.NoError(t, fanoutAndFire(ctx3, m, threeWebhooks(), cloudevent.ERC721DID{},
+	require.NoError(t, fanoutAndFire(ctx3, m, threeWebhooks(), "did:dimo:veh42",
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false))
 	assert.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
 }
@@ -140,7 +139,7 @@ func TestFanoutAndFire_AckedFanoutLeavesRingUnmarked(t *testing.T) {
 	}
 
 	ctx := vtnats.WithMsgMeta(context.Background(), vtnats.MsgMeta{Stream: "SIG", StreamSeq: 42, NumDelivered: 1})
-	require.NoError(t, fanoutAndFire(ctx, m, threeWebhooks(), cloudevent.ERC721DID{},
+	require.NoError(t, fanoutAndFire(ctx, m, threeWebhooks(), "did:dimo:veh42",
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, fireResult(nil), okBuild, false))
 	require.ElementsMatch(t, []string{"A", "B", "C"}, disp.attempted())
 

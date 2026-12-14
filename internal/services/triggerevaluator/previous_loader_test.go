@@ -21,7 +21,7 @@ func TestEvaluateSignalTrigger_MemoizesPreviousSignalPerMessage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	mockState := NewMockStateStore(ctrl)
-	mockTokenClient := NewMockTokenExchangeClient(ctrl)
+	mockTokenClient := NewMockAccessChecker(ctrl)
 	evaluator := NewTriggerEvaluator(mockTokenClient).WithStateStore(mockState)
 
 	trigger := createTestTrigger()
@@ -65,7 +65,7 @@ func TestEvaluateSignalTrigger_LoaderNotConsultedWithoutReference(t *testing.T) 
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	mockState := NewMockStateStore(ctrl)
-	mockTokenClient := NewMockTokenExchangeClient(ctrl)
+	mockTokenClient := NewMockAccessChecker(ctrl)
 	evaluator := NewTriggerEvaluator(mockTokenClient).WithStateStore(mockState)
 
 	trigger := createTestTrigger()

@@ -49,7 +49,7 @@ func oneWebhook() []*webhookcache.Webhook {
 // ACKs the message and silently loses the fire.
 func TestFanoutAndFire_PropagatesBackpressure(t *testing.T) {
 	m := &MetricListener{dispatcher: &fakeDispatcher{err: webhookdispatcher.ErrQueueFull}, maxFailureCount: 100}
-	err := fanoutAndFire(context.Background(), m, oneWebhook(), cloudevent.ERC721DID{},
+	err := fanoutAndFire(context.Background(), m, oneWebhook(), "did:dimo:veh42",
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{},
 		fireResult(nil), okBuild, false)
 	require.Error(t, err, "a full dispatch queue must NOT be swallowed (that would ACK + silently drop the fire)")
@@ -64,7 +64,7 @@ func TestFanoutAndFire_SwallowsPerWebhookEvalError(t *testing.T) {
 	failEval := func(context.Context, *models.Trigger, cel.Program, bool, *triggerevaluator.SignalEvaluationData) (*triggerevaluator.TriggerEvaluationResult, error) {
 		return nil, errors.New("bad CEL condition")
 	}
-	err := fanoutAndFire(context.Background(), m, oneWebhook(), cloudevent.ERC721DID{},
+	err := fanoutAndFire(context.Background(), m, oneWebhook(), "did:dimo:veh42",
 		json.RawMessage("{}"), &triggerevaluator.SignalEvaluationData{}, failEval, okBuild, false)
 	assert.NoError(t, err, "a per-webhook eval failure must be swallowed, not NAK the whole message")
 }

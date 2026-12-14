@@ -116,10 +116,10 @@ func TestQueueShutdownDeadlineCountsRemainderDropped(t *testing.T) {
 	go func() { done <- q.Run(ctx) }()
 
 	// Park the single worker inside its first batch, then back up the buffer.
-	require.True(t, q.Submit(Entry{DevLicense: "0xa", Record: []byte("{}")}))
+	require.True(t, q.Submit(Entry{Owner: "0xa", Record: []byte("{}")}))
 	<-p.called
 	for i := 0; i < 7; i++ {
-		require.True(t, q.Submit(Entry{DevLicense: "0xa", Record: []byte("{}")}))
+		require.True(t, q.Submit(Entry{Owner: "0xa", Record: []byte("{}")}))
 	}
 
 	cancel()

@@ -5,7 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DIMO-Network/cloudevent"
 	"github.com/DIMO-Network/model-garage/pkg/vss"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	"github.com/DIMO-Network/vt/internal/services/triggerevaluator"
@@ -62,7 +61,7 @@ func TestProcessSingleSignal_WiresFreshPreviousLoaderPerMessage(t *testing.T) {
 	}
 	sig := vss.Signal{Data: vss.SignalData{Name: "speed", ValueNumber: 60}}
 
-	require.NoError(t, m.processSingleSignal(context.Background(), sig, cloudevent.ERC721DID{}))
+	require.NoError(t, m.processSingleSignal(context.Background(), sig, "did:dimo:veh42"))
 	require.Len(t, eval.seen, 2)
 	require.NotNil(t, eval.seen[0].PrevLoader, "the fanout must carry a memoizing previous-signal loader")
 	require.Same(t, eval.seen[0], eval.seen[1], "one shared SignalEvaluationData (and loader) per message fanout")
@@ -71,7 +70,7 @@ func TestProcessSingleSignal_WiresFreshPreviousLoaderPerMessage(t *testing.T) {
 	// per-message, never a cross-message cache.
 	first := eval.seen[0].PrevLoader
 	eval.seen = nil
-	require.NoError(t, m.processSingleSignal(context.Background(), sig, cloudevent.ERC721DID{}))
+	require.NoError(t, m.processSingleSignal(context.Background(), sig, "did:dimo:veh42"))
 	require.Len(t, eval.seen, 2)
 	require.NotSame(t, first, eval.seen[0].PrevLoader, "a new inbound message must not reuse the previous message's memo")
 }
