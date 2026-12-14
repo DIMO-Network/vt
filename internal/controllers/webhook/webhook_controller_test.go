@@ -361,18 +361,19 @@ func TestWebhookController_UpdateWebhook_SSRF(t *testing.T) {
 			t.Parallel()
 			controller, mockRepo, _ := newWebhookControllerWithAllowlist(t, nil)
 			app := newApp()
-			app.Use(tokenInjector("did:dimo:owner1234567890abcdef"))
+			owner := "did:dimo:owner1234567890abcdef"
+			app.Use(tokenInjector(owner))
 			app.Put("/webhooks/:webhookId", controller.UpdateWebhook)
 
 			triggerID := uuid.New().String()
 			mockRepo.EXPECT().
 				GetTriggerByIDAndOwner(gomock.Any(), triggerID, gomock.Any()).
-				Return(&models.Trigger{ID: triggerID, TargetURI: "https://example.com/webhook"}, nil).
+				Return(&models.Trigger{ID: triggerID, TargetURI: "https://example.com/webhook", OwnerDid: owner}, nil).
 				Times(1)
 			// UpdateTrigger must not be called.
 
 			targetURL := tt.targetURL
-			body, _ := json.Marshal(UpdateWebhookRequest{TargetURL: &targetURL})
+			body, _ := json.Marshal(UpdateWebhookRequest{TargetURL: &targetURL, VerificationToken: ref("test-token")})
 			req := httptest.NewRequest(http.MethodPut, "/webhooks/"+triggerID, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 
@@ -383,20 +384,20 @@ func TestWebhookController_UpdateWebhook_SSRF(t *testing.T) {
 		})
 	}
 
-	t.Run("public hostname accepted", func(t *testing.T) {
+	t.Run("public hostname passes the URL check but still needs a verification token", func(t *testing.T) {
 		t.Parallel()
-		controller, mockRepo, mockCache := newWebhookControllerWithAllowlist(t, nil)
+		controller, mockRepo, _ := newWebhookControllerWithAllowlist(t, nil)
 		app := newApp()
-		app.Use(tokenInjector("did:dimo:owner1234567890abcdef"))
+		owner := "did:dimo:owner1234567890abcdef"
+		app.Use(tokenInjector(owner))
 		app.Put("/webhooks/:webhookId", controller.UpdateWebhook)
 
 		triggerID := uuid.New().String()
 		mockRepo.EXPECT().
 			GetTriggerByIDAndOwner(gomock.Any(), triggerID, gomock.Any()).
-			Return(&models.Trigger{ID: triggerID, TargetURI: "https://example.com/webhook"}, nil).
+			Return(&models.Trigger{ID: triggerID, TargetURI: "https://example.com/webhook", OwnerDid: owner}, nil).
 			Times(1)
-		mockRepo.EXPECT().UpdateTrigger(gomock.Any(), gomock.Any()).Return(nil).Times(1)
-		mockCache.EXPECT().ScheduleRefresh(gomock.Any()).Times(1)
+		// UpdateTrigger must not be called.
 
 		targetURL := "https://example.com/new-hook"
 		body, _ := json.Marshal(UpdateWebhookRequest{TargetURL: &targetURL})
@@ -406,7 +407,9 @@ func TestWebhookController_UpdateWebhook_SSRF(t *testing.T) {
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		defer resp.Body.Close() //nolint:errcheck // fine for tests
-		assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+		respBody, _ := io.ReadAll(resp.Body)
+		assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode, string(respBody))
+		assert.Contains(t, string(respBody), errMsgVerificationTokenRequired)
 	})
 }
 
@@ -488,67 +491,201 @@ func TestWebhookController_ListWebhooks(t *testing.T) {
 func TestWebhookController_UpdateWebhook(t *testing.T) {
 	t.Parallel()
 
-	t.Run("successful update", func(t *testing.T) {
-		controller, mockRepo, mockCache := newWebhookControllerAndMocks(t)
+	const (
+		currentURLPath = "/current"
+		newURLPath     = "/new"
+		goodToken      = "test-token"
+	)
 
+	tests := []struct {
+		name string
+		// payload builds the request; newURL is the verification server's URL
+		// for the new target, currentURL is the URL already stored.
+		payload func(currentURL, newURL string) UpdateWebhookRequest
+		// challengeStatus and challengeBody are what the new target returns.
+		challengeStatus int
+		challengeBody   string
+		wantStatus      int
+		wantMsg         string
+		wantProbes      int32
+		// wantSaved is the target URL that must be saved; empty means no save.
+		wantSaved func(currentURL, newURL string) string
+	}{
+		{
+			name: "URL change without verificationToken is rejected",
+			payload: func(_, newURL string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{TargetURL: &newURL}
+			},
+			wantStatus: fiber.StatusBadRequest,
+			wantMsg:    errMsgVerificationTokenRequired,
+			wantProbes: 0,
+		},
+		{
+			name: "URL change with empty verificationToken is rejected",
+			payload: func(_, newURL string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{TargetURL: &newURL, VerificationToken: ref("")}
+			},
+			wantStatus: fiber.StatusBadRequest,
+			wantMsg:    errMsgVerificationTokenRequired,
+			wantProbes: 0,
+		},
+		{
+			name: "URL change with mismatched challenge response is rejected",
+			payload: func(_, newURL string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{TargetURL: &newURL, VerificationToken: ref(goodToken)}
+			},
+			challengeStatus: http.StatusOK,
+			challengeBody:   "someone-elses-token",
+			wantStatus:      fiber.StatusBadRequest,
+			wantMsg:         "verification token mismatch",
+			wantProbes:      1,
+		},
+		{
+			name: "URL change with non-200 challenge response is rejected",
+			payload: func(_, newURL string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{TargetURL: &newURL, VerificationToken: ref(goodToken)}
+			},
+			challengeStatus: http.StatusNotFound,
+			challengeBody:   goodToken,
+			wantStatus:      fiber.StatusBadRequest,
+			wantMsg:         "did not return status 200",
+			wantProbes:      1,
+		},
+		{
+			name: "URL change with passing challenge is saved",
+			payload: func(_, newURL string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{TargetURL: &newURL, VerificationToken: ref(goodToken)}
+			},
+			challengeStatus: http.StatusOK,
+			challengeBody:   goodToken,
+			wantStatus:      fiber.StatusOK,
+			wantProbes:      1,
+			wantSaved:       func(_, newURL string) string { return newURL },
+		},
+		{
+			name: "URL change that fails other validation does not probe the URL",
+			payload: func(_, newURL string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{TargetURL: &newURL, VerificationToken: ref(goodToken), Status: ref("bogus")}
+			},
+			challengeStatus: http.StatusOK,
+			challengeBody:   goodToken,
+			wantStatus:      fiber.StatusBadRequest,
+			wantMsg:         "Invalid status",
+			wantProbes:      0,
+		},
+		{
+			name: "non-URL update needs no verificationToken",
+			payload: func(_, _ string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{Condition: ref("valueNumber > 60"), Description: ref("updated")}
+			},
+			wantStatus: fiber.StatusOK,
+			wantProbes: 0,
+			wantSaved:  func(currentURL, _ string) string { return currentURL },
+		},
+		{
+			name: "resending the current URL needs no verificationToken",
+			payload: func(currentURL, _ string) UpdateWebhookRequest {
+				return UpdateWebhookRequest{TargetURL: &currentURL, Status: ref("disabled")}
+			},
+			wantStatus: fiber.StatusOK,
+			wantProbes: 0,
+			wantSaved:  func(currentURL, _ string) string { return currentURL },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var probes atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == newURLPath {
+					probes.Add(1)
+				}
+				status := tt.challengeStatus
+				if status == 0 {
+					status = http.StatusOK
+				}
+				w.WriteHeader(status)
+				_, _ = fmt.Fprint(w, tt.challengeBody)
+			}))
+			defer server.Close()
+			currentURL := server.URL + currentURLPath
+			newURL := server.URL + newURLPath
+
+			controller, mockRepo, mockCache := newWebhookControllerAndMocks(t)
+			app := newApp()
+			owner := "did:dimo:owner1234567890abcdef"
+			app.Use(tokenInjector(owner))
+			app.Put("/webhooks/:webhookId", controller.UpdateWebhook)
+
+			triggerID := uuid.New().String()
+			mockRepo.EXPECT().
+				GetTriggerByIDAndOwner(gomock.Any(), triggerID, owner).
+				Return(&models.Trigger{
+					ID:             triggerID,
+					OwnerDid:       owner,
+					Service:        triggersrepo.ServiceSignal,
+					MetricName:     "vss.speed",
+					Condition:      "valueNumber > 55",
+					TargetURI:      currentURL,
+					Status:         "enabled",
+					CooldownPeriod: 30,
+					FailureCount:   5,
+				}, nil).
+				Times(1)
+			if tt.wantSaved != nil {
+				wantURL := tt.wantSaved(currentURL, newURL)
+				mockRepo.EXPECT().
+					UpdateTrigger(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, trigger *models.Trigger) error {
+						assert.Equal(t, wantURL, trigger.TargetURI)
+						assert.Equal(t, 0, trigger.FailureCount)
+						return nil
+					}).
+					Times(1)
+				mockCache.EXPECT().ScheduleRefresh(gomock.Any()).Times(1)
+			}
+			// Otherwise UpdateTrigger must not be called; gomock fails on it.
+
+			body, _ := json.Marshal(tt.payload(currentURL, newURL))
+			req := httptest.NewRequest(http.MethodPut, "/webhooks/"+triggerID, bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+
+			resp, err := app.Test(req, 15_000)
+			require.NoError(t, err)
+			defer resp.Body.Close() //nolint:errcheck // fine for tests
+			respBody, _ := io.ReadAll(resp.Body)
+
+			assert.Equal(t, tt.wantStatus, resp.StatusCode, string(respBody))
+			if tt.wantMsg != "" {
+				assert.Contains(t, string(respBody), tt.wantMsg)
+			}
+			assert.Equal(t, tt.wantProbes, probes.Load(), "verification requests sent to the new URL")
+			if tt.wantStatus == fiber.StatusOK {
+				var response UpdateWebhookResponse
+				require.NoError(t, json.Unmarshal(respBody, &response))
+				assert.Equal(t, triggerID, response.ID)
+				assert.Equal(t, "Webhook updated successfully", response.Message)
+			}
+		})
+	}
+
+	t.Run("invalid webhook id", func(t *testing.T) {
+		t.Parallel()
+		controller, _, _ := newWebhookControllerAndMocks(t)
 		app := newApp()
-		owner := "did:dimo:owner1234567890abcdef"
-		app.Use(tokenInjector(owner))
+		app.Use(tokenInjector("did:dimo:owner1234567890abcdef"))
 		app.Put("/webhooks/:webhookId", controller.UpdateWebhook)
-		triggerID := uuid.New().String()
-		existingTrigger := &models.Trigger{
-			ID:             triggerID,
-			Service:        triggersrepo.ServiceSignal,
-			MetricName:     "vss.speed",
-			Condition:      "valueNumber > 55",
-			TargetURI:      "https://example.com/webhook",
-			Status:         "enabled",
-			CooldownPeriod: 30,
-			FailureCount:   5,
-		}
 
-		newCondition := "valueNumber > 60"
-		payload := UpdateWebhookRequest{
-			Condition: &newCondition,
-		}
-
-		mockRepo.EXPECT().
-			GetTriggerByIDAndOwner(gomock.Any(), triggerID, gomock.Any()).
-			Return(existingTrigger, nil).
-			Times(1)
-
-		mockRepo.EXPECT().
-			UpdateTrigger(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, trigger *models.Trigger) error {
-				assert.Equal(t, newCondition, trigger.Condition)
-				assert.Equal(t, 0, trigger.FailureCount) // Should be reset
-				return nil
-			}).
-			Times(1)
-
-		mockCache.EXPECT().
-			ScheduleRefresh(gomock.Any()).
-			Times(1)
-
-		body, _ := json.Marshal(payload)
-		req := httptest.NewRequest(http.MethodPut, "/webhooks/"+triggerID, bytes.NewReader(body))
+		body, _ := json.Marshal(UpdateWebhookRequest{Description: ref("x")})
+		req := httptest.NewRequest(http.MethodPut, "/webhooks/not-a-uuid", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		defer resp.Body.Close() //nolint:errcheck // fine for tests
-
-		if !assert.Equal(t, fiber.StatusOK, resp.StatusCode) {
-			body, _ := io.ReadAll(resp.Body)
-			t.Log(string(body))
-			return
-		}
-
-		var response UpdateWebhookResponse
-		err = json.NewDecoder(resp.Body).Decode(&response)
-		require.NoError(t, err)
-		assert.Equal(t, triggerID, response.ID)
-		assert.Equal(t, "Webhook updated successfully", response.Message)
+		assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
 	})
 }
 
@@ -678,4 +815,8 @@ func newWebhookControllerWithAllowlist(t *testing.T, allowedCIDRs []string) (*We
 	controller, err := NewWebhookController(mockRepo, mockCache, 0, policy)
 	require.NoError(t, err)
 	return controller, mockRepo, mockCache
+}
+
+func ref[T any](v T) *T {
+	return &v
 }

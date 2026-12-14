@@ -238,7 +238,7 @@ const docTemplate = `{
                         "DPoPAuth": []
                     }
                 ],
-                "description": "Updates the configuration of a webhook by its ID. The failure count is reset to 0 when updating a webhook.",
+                "description": "Updates the configuration of a webhook by its ID. Only the fields provided are changed. The failure count is reset to 0 when updating a webhook.\nChanging targetURL requires verificationToken: the new URL is verified exactly as during registration (a POST that must return 200 with the token as the body) before the change is saved. Sending the current targetURL unchanged needs no token.",
                 "consumes": [
                     "application/json"
                 ],
@@ -275,7 +275,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid request payload"
+                        "description": "Invalid request payload or target URL, missing verificationToken for a targetURL change, or failed verification"
                     },
                     "404": {
                         "description": "Webhook not found"
@@ -872,8 +872,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "targetURL": {
-                    "description": "TargetURL updates the HTTPS endpoint that will receive callbacks.",
+                    "description": "TargetURL updates the HTTPS endpoint that will receive callbacks.\nChanging it requires VerificationToken: the new endpoint is verified\nthe same way as during registration before the change is saved.",
                     "type": "string"
+                },
+                "verificationToken": {
+                    "description": "VerificationToken is the token the new TargetURL must echo back during verification.\nRequired when TargetURL differs from the current target URL; ignored otherwise.",
+                    "type": "string",
+                    "example": "1234567890"
                 }
             }
         },

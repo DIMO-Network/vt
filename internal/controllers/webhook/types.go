@@ -65,7 +65,12 @@ type UpdateWebhookRequest struct {
 	// CoolDownPeriod updates the minimum number of seconds between firings.
 	CoolDownPeriod *int `json:"coolDownPeriod"`
 	// TargetURL updates the HTTPS endpoint that will receive callbacks.
+	// Changing it requires VerificationToken: the new endpoint is verified
+	// the same way as during registration before the change is saved.
 	TargetURL *string `json:"targetURL"`
+	// VerificationToken is the token the new TargetURL must echo back during verification.
+	// Required when TargetURL differs from the current target URL; ignored otherwise.
+	VerificationToken *string `json:"verificationToken" example:"1234567890"`
 	// Status updates the current state of the webhook (e.g. "enabled" or "Disabled").
 	Status *string `json:"status"`
 	// Description updates the optional human-friendly explanation of the webhook.

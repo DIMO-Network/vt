@@ -94,6 +94,8 @@ func (w *WebhookController) verifyWebhookURL(ctx context.Context, targetURL stri
 	return nil
 }
 
+const errMsgVerificationTokenRequired = "verificationToken is required when changing targetURL: the new URL must be verified the same way as during registration"
+
 const errMsgBlockedTarget = "Webhook URL must point to a public internet address; private, loopback, link-local and other internal addresses are not allowed"
 
 // validateTargetURL checks that targetURL is an absolute https URL without

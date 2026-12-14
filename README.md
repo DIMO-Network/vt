@@ -268,7 +268,18 @@ Before accepting a webhook registration, the API verifies your endpoint:
 2. Expects a 200 response containing your verification token
 3. Registration fails if verification doesn't succeed within 10 seconds
 
-Updating `targetURL` with `PUT /v1/webhooks/{webhookId}` applies the same URL rules.
+### Updating a Webhook
+
+`PUT /v1/webhooks/{webhookId}` changes only the fields you send (`condition`, `coolDownPeriod`, `targetURL`, `status`, `description`, `displayName`). A webhook can only be read, updated, deleted or (un)subscribed by its owner; anyone else gets `404`.
+
+Changing `targetURL` requires `verificationToken`. The new URL must pass the same URL rules and the same verification as registration before the change is saved; if it does not, the request fails with `400` and the webhook keeps its current URL. Sending the current `targetURL` unchanged, or not sending it, needs no token.
+
+```json
+{
+  "targetURL": "https://example.com/new-webhook",
+  "verificationToken": "your-verification-token"
+}
+```
 
 ### Webhook Payload
 
