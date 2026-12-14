@@ -22,6 +22,9 @@ spec:
         spec:
           restartPolicy: OnFailure
           serviceAccountName: {{ include "vt.serviceAccountName" . }}
+          # nats-box sets no USER, so without this the job would run as root.
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
           {{- if .Values.nats.credsEnabled }}
           volumes:
           - name: nats-creds
@@ -42,7 +45,14 @@ spec:
           - name: backup
             image: {{ .Values.backup.image | default "natsio/nats-box:latest" | quote }}
             command: ["/bin/sh", "/script/backup.sh"]
+            securityContext:
+              {{- toYaml .Values.securityContext | nindent 14 }}
             env:
+            # Non-root has no writable home; the script only writes under /tmp.
+            - name: HOME
+              value: /tmp
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
             - name: NATS_URL
               value: {{ .Values.env.NATS_URL | quote }}
             - name: BACKUP_S3_BUCKET
