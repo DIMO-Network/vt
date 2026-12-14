@@ -50,6 +50,10 @@ const (
 	defaultWebhookTimeout = 30 * time.Second
 	// Maximum response body size to read for error logging
 	maxResponseBodySize = 1024
+	// maxDrainBytes bounds how much of a response body is read and thrown away
+	// so the connection can be reused. A receiver that sends more than this
+	// costs a new connection; that is cheaper than reading it all.
+	maxDrainBytes = 64 << 10
 )
 
 // ErrPermanent wraps receiver responses that retrying will never fix
@@ -172,7 +176,7 @@ func (w *WebhookSender) SendWebhook(ctx context.Context, t *models.Trigger, payl
 			Err:  fmt.Errorf("%w: failed to POST to webhook: %w", ErrUnreachable, err),
 		}
 	}
-	defer resp.Body.Close() // nolint:errcheck
+	defer drainAndClose(resp.Body)
 
 	// Check status code
 	if resp.StatusCode >= 400 {
@@ -193,4 +197,13 @@ func (w *WebhookSender) SendWebhook(ctx context.Context, t *models.Trigger, payl
 	}
 
 	return nil
+}
+
+// drainAndClose reads what is left of body, up to maxDrainBytes, then closes
+// it. The transport returns a connection to the idle pool only when its body
+// was read to EOF; closing it unread discards the connection, so the next
+// delivery to that receiver dials and handshakes again.
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxDrainBytes))
+	_ = body.Close()
 }
