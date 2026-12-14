@@ -34,6 +34,7 @@ import (
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
 	vtnats "github.com/DIMO-Network/vt/internal/nats"
+	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/services/webhooksender"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/rs/zerolog"
@@ -67,15 +68,18 @@ func targetHost(rawURL string) string {
 	return u.Host
 }
 
-// Sender delivers a single webhook to its target URL.
+// Sender delivers a single webhook to its target URL. The body is the
+// payload pre-marshaled by the dispatcher: one json.Marshal serves both the
+// HTTP body and the audit record (scale review #17b - it used to be
+// marshaled twice per fire).
 type Sender interface {
-	SendWebhook(ctx context.Context, t *models.Trigger, payload *cloudevent.CloudEvent[webhook.WebhookPayload]) error
+	SendWebhookBody(ctx context.Context, t *models.Trigger, body []byte) error
 }
 
 // StateRecorder persists the fire to distributed state after successful
 // delivery. RecordFire is called best-effort; errors are logged.
 type StateRecorder interface {
-	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error
+	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, stateSnapshot, historySnapshot json.RawMessage) error
 }
 
 // AuditPublisher emits a record to the trigger-fired audit stream. The
@@ -100,6 +104,15 @@ type Job struct {
 	Snapshot   json.RawMessage
 	MetricName string
 	VehicleDID string
+	// HistoryReferenced is true when ANY webhook subscribed to this
+	// (vehicle, metric) has a transition condition (references previous*) -
+	// i.e. the signal_history baseline this fire would write has at least
+	// one reader. When false, onSuccess skips the R=3 signal_history KV Put
+	// that nothing would ever read (scale review #17a). Metric-scoped, not
+	// trigger-scoped: the firing trigger itself may not reference previous
+	// while a sibling on the same metric does - the listener computes the
+	// flag across the whole fanout.
+	HistoryReferenced bool
 }
 
 // FailureFlushInterval is how often the failure-count coalescer drains its
@@ -409,6 +422,19 @@ func (d *Dispatcher) process(parent context.Context, j Job) {
 	ctx, cancel := context.WithTimeout(detach(parent), d.cfg.JobTimeout)
 	defer cancel()
 
+	// Marshal ONCE per job: the same bytes serve every retry attempt's HTTP
+	// body and the audit record (scale review #17b - the payload used to be
+	// marshaled in the sender per attempt and again for audit). A marshal
+	// failure can't recover on retry, so treat it as an immediate delivery
+	// failure with the usual bookkeeping.
+	body, err := json.Marshal(j.Payload)
+	if err != nil {
+		d.onFailure(ctx, j, fmt.Errorf("failed to marshal webhook payload: %w", err))
+		deliveryTotal.WithLabelValues("error").Inc()
+		deliveryLatency.WithLabelValues("error").Observe(time.Since(start).Seconds())
+		return
+	}
+
 	host := targetHost(j.Trigger.TargetURI)
 	delay := d.cfg.RetryInitialDelay
 	var lastErr error
@@ -443,22 +469,26 @@ retryLoop:
 				break
 			}
 		}
-		err := d.sender.SendWebhook(ctx, j.Trigger, j.Payload)
+		err := d.sender.SendWebhookBody(ctx, j.Trigger, body)
 		if err == nil {
 			if d.hostBreaker != nil {
 				d.hostBreaker.RecordSuccess(host)
 			}
-			d.onSuccess(ctx, j)
+			d.onSuccess(ctx, j, body)
 			deliveryTotal.WithLabelValues("ok").Inc()
 			deliveryLatency.WithLabelValues("ok").Observe(time.Since(start).Seconds())
 			return
 		}
 		lastErr = err
 		// Only a TRANSPORT failure (host unreachable) counts against the host
-		// circuit breaker. An HTTP-status failure (4xx/5xx) means the host
-		// responded, so it must NOT trip the shared per-host breaker and fast-fail
-		// a healthy sibling trigger pointing at the same host (finding #4a). The
-		// per-trigger gate + FailureCount still advance for every failure in onFailure.
+		// circuit breaker. Any HTTP-status failure (4xx/5xx) means the host
+		// responded, so it must NOT trip the shared per-host breaker and
+		// fast-fail a healthy sibling trigger pointing at the same host
+		// (finding #4a). That includes 429 (adversarial review F1): a
+		// rate-limiting receiver is alive and asking to slow down - an open
+		// breaker would fail EVERY job to that host with a WebhookFailureCode
+		// error, so innocent sibling triggers on a shared receiver would
+		// accumulate failure counts toward permanent disablement.
 		if d.hostBreaker != nil && errors.Is(err, webhooksender.ErrUnreachable) {
 			d.hostBreaker.RecordFailure(host)
 		}
@@ -469,13 +499,53 @@ retryLoop:
 		if errors.Is(err, webhooksender.ErrPermanent) {
 			break retryLoop
 		}
+		// Rate-limited (429): retrying in-worker at 100ms/500ms is exactly
+		// what the receiver asked us not to do, and it parks this worker
+		// ~600ms+RTT per job. Stop now - the outcome is handled below as a
+		// receiver-requested shed, not a delivery failure. (Scheduling a
+		// retry at the receiver's Retry-After is out of scope; the hint is
+		// logged in onRateLimited.)
+		if errors.Is(err, webhooksender.ErrRateLimited) {
+			break retryLoop
+		}
+	}
+	// Third outcome (adversarial review F1): the receiver rate limited us.
+	// Neither a success nor a failure - no FailureCount bookkeeping in
+	// either direction, no breaker feed. The fire is dropped for good
+	// (receiver-requested shed): the inbound message was acked once the job
+	// was enqueued, so nothing redelivers it. The drop is counted under
+	// vt_dispatcher_delivery_total{outcome="rate_limited"}.
+	if errors.Is(lastErr, webhooksender.ErrRateLimited) {
+		d.onRateLimited(j, lastErr)
+		deliveryTotal.WithLabelValues("rate_limited").Inc()
+		deliveryLatency.WithLabelValues("rate_limited").Observe(time.Since(start).Seconds())
+		return
 	}
 	d.onFailure(ctx, j, lastErr)
 	deliveryTotal.WithLabelValues("error").Inc()
 	deliveryLatency.WithLabelValues("error").Observe(time.Since(start).Seconds())
 }
 
-func (d *Dispatcher) onSuccess(ctx context.Context, j Job) {
+// onRateLimited handles the 429 outcome (adversarial review F1). It must NOT
+// increment the trigger's persistent FailureCount or advance the live trigger
+// gate - at MAX_WEBHOOK_FAILURE_COUNT the trigger flips StatusFailed and is
+// dropped from the cache permanently (re-enable requires a delivery success
+// that can then never happen), which is the wrong fate for a trigger whose
+// receiver is merely asking the fleet to slow down. It must not reset the
+// failure count either: a shed says nothing about whether the target works.
+func (d *Dispatcher) onRateLimited(j Job, err error) {
+	rateLimitedTotal.Inc()
+	evt := d.log.Warn().Err(err).
+		Str("triggerId", j.Trigger.ID).
+		Str("targetUri", j.Trigger.TargetURI)
+	var rl *webhooksender.RateLimitedError
+	if errors.As(err, &rl) && rl.RetryAfter > 0 {
+		evt = evt.Dur("retryAfter", rl.RetryAfter)
+	}
+	evt.Msg("webhook receiver rate limited (429); fire dropped, not counted as failure")
+}
+
+func (d *Dispatcher) onSuccess(ctx context.Context, j Job, body []byte) {
 	// Close the live trigger gate: a good delivery clears the fast-path
 	// failure state so the trigger is eligible to be enqueued again at once.
 	d.triggerBreaker.RecordSuccess(j.Trigger.ID)
@@ -485,11 +555,33 @@ func (d *Dispatcher) onSuccess(ctx context.Context, j Job) {
 		}
 	}
 	if d.state != nil {
-		if err := d.state.RecordFire(ctx, j.Trigger.ID, j.Trigger.MetricName, j.VehicleDID, time.Now().UTC(), j.Snapshot); err != nil {
+		// The signal_history baseline is only worth its R=3 KV Put when some
+		// subscriber on the metric actually reads previous values; an empty
+		// metricName is RecordFire's documented "skip the history write"
+		// contract (scale review #17a). The trigger_state (cooldown) write
+		// always happens.
+		metric := j.Trigger.MetricName
+		if !j.HistoryReferenced {
+			metric = ""
+		}
+		// The trigger_state snapshot is only ever READ by the events path
+		// (lookupPreviousEvent); signal cooldowns read LastFiredAt and the
+		// previous VALUE lives in signal_history. Storing the signal JSON in
+		// trigger_state was a dead write — (trigger×vehicle) keys × 63d TTL ×
+		// R=3 of payload with no reader (R3 #17b). Signal fires record a
+		// timestamp-only trigger_state entry; event fires keep their snapshot
+		// (it IS the previous-event baseline). The HISTORY snapshot is never
+		// dropped here — signal_history is the live previousValue() baseline,
+		// which is why the two snapshots are separate arguments.
+		stateSnapshot := j.Snapshot
+		if j.Trigger.Service == triggersrepo.ServiceSignal {
+			stateSnapshot = nil
+		}
+		if err := d.state.RecordFire(ctx, j.Trigger.ID, metric, j.VehicleDID, time.Now().UTC(), stateSnapshot, j.Snapshot); err != nil {
 			d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("state recorder write failed")
 		}
 	}
-	d.publishAudit(j)
+	d.publishAudit(j, body)
 }
 
 func (d *Dispatcher) onFailure(ctx context.Context, j Job, err error) {
@@ -521,20 +613,17 @@ func (d *Dispatcher) onFailure(ctx context.Context, j Job, err error) {
 }
 
 // publishAudit hands the audit record to the configured AuditPublisher. The
+// record is the SAME marshaled bytes the HTTP delivery used (marshal once,
+// scale review #17b) - what we audited is byte-for-byte what we sent. The
 // production publisher is an auditqueue.Queue with a bounded buffer and a
 // small drainer pool, so this returns immediately with no goroutine spawn.
 // Tests and sync-mode setups can pass the raw NATS client; in that case the
 // caller's goroutine takes the PublishAsync hit directly.
-func (d *Dispatcher) publishAudit(j Job) {
+func (d *Dispatcher) publishAudit(j Job, record []byte) {
 	if d.audit == nil {
 		return
 	}
 	owner := j.Trigger.OwnerDid
-	record, err := json.Marshal(j.Payload)
-	if err != nil {
-		d.log.Warn().Err(err).Str("triggerId", j.Trigger.ID).Msg("audit: marshal failed")
-		return
-	}
 	// Bounded by the AuditTimeout so even sync-mode setups don't deadlock if
 	// the publisher wedges; queue-backed publishers reject on overflow
 	// internally, observable via vt_audit_dropped_total.

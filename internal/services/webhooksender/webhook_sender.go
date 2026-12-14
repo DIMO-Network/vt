@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DIMO-Network/cloudevent"
@@ -62,14 +63,41 @@ var ErrPermanent = errors.New("webhook permanent failure")
 // ErrUnreachable wraps a TRANSPORT-level send failure — the request never got an HTTP
 // response (connection refused/reset, DNS failure, TLS handshake failure, dial/response
 // timeout). It is distinct from an HTTP-status failure (the host responded, but that
-// endpoint returned 4xx/5xx): the host circuit breaker must trip only on unreachability,
-// so a single trigger's 5xx cannot fast-fail a healthy sibling trigger on the same host.
+// endpoint returned 4xx/5xx): the host circuit breaker must trip only on unreachability
+// or rate limiting, so a single trigger's 5xx cannot fast-fail a healthy sibling trigger
+// on the same host.
 var ErrUnreachable = errors.New("webhook host unreachable")
 
+// ErrRateLimited wraps a 429 response specifically (scale review #15,
+// adversarial review F1). The receiver asked us to slow down, so the
+// dispatcher must NOT retry in-worker (100ms/500ms retries hammer a
+// throttling receiver and park the worker). It must also NOT feed the
+// per-host circuit breaker and NOT count toward the trigger's persistent
+// FailureCount: a rate-limiting receiver is alive, not broken — tripping the
+// shared breaker would fast-fail innocent sibling triggers on the same host,
+// and failure-counting a shed would permanently disable a healthy trigger.
+// Distinct from ErrPermanent: the receiver recovers once we back off.
+var ErrRateLimited = errors.New("webhook receiver rate limited")
+
+// RateLimitedError carries the receiver's parsed Retry-After hint alongside
+// the rate-limited failure chain so the dispatcher can log how long the
+// receiver asked the fleet to back off. RetryAfter is 0 when the receiver
+// sent no (or an unparseable) hint. Err always wraps ErrRateLimited, so
+// errors.Is(err, ErrRateLimited) keeps working through this type.
+type RateLimitedError struct {
+	RetryAfter time.Duration
+	Err        error
+}
+
+func (e *RateLimitedError) Error() string { return e.Err.Error() }
+func (e *RateLimitedError) Unwrap() error { return e.Err }
+
 // isRetryableStatus returns false for 4xx that won't recover on retry. We
-// keep 408 (Request Timeout), 425 (Too Early), and 429 (Too Many Requests)
-// retryable because they signal "try again later," not "request is broken."
-// 5xx is always retryable.
+// keep 408 (Request Timeout) and 425 (Too Early) retryable because they
+// signal "try again later," not "request is broken." 5xx is always
+// retryable. 429 is also "not permanent" but is special-cased into
+// ErrRateLimited BEFORE this check — in-worker retry against a
+// rate-limiting receiver is exactly what it asked us not to do.
 func isRetryableStatus(code int) bool {
 	if code < 400 {
 		return true
@@ -82,6 +110,23 @@ func isRetryableStatus(code int) bool {
 		return true
 	}
 	return false
+}
+
+// parseRetryAfter interprets a Retry-After header value in either RFC 9110
+// form: delay-seconds ("30") or an HTTP-date. Returns false when the value
+// doesn't parse. We surface the hint (via RateLimitedError, logged by the
+// dispatcher) rather than schedule on it — a full Retry-After-driven retry
+// scheduler is out of scope; upstream at-least-once redelivery is the
+// coarse-grained retry.
+func parseRetryAfter(v string) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return time.Until(t), true
+	}
+	return 0, false
 }
 
 // WebhookSender handles all webhook delivery operations
@@ -128,15 +173,22 @@ func tune(t *http.Transport) {
 	t.ForceAttemptHTTP2 = true
 }
 
-// SendWebhook sends a webhook notification to the specified trigger
-// Returns error for failures, nil for success
+// SendWebhook marshals the payload and delivers it. Convenience wrapper for
+// callers holding an unmarshaled payload (tests, ad-hoc sends); the
+// dispatcher pre-marshals once per job and calls SendWebhookBody directly so
+// the same bytes serve every retry attempt AND the audit record (scale
+// review #17b).
 func (w *WebhookSender) SendWebhook(ctx context.Context, t *models.Trigger, payload *cloudevent.CloudEvent[webhook.WebhookPayload]) error {
-	// Marshal payload
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal webhook payload: %w", err)
 	}
+	return w.SendWebhookBody(ctx, t, body)
+}
 
+// SendWebhookBody sends a pre-marshaled webhook body to the trigger's target.
+// Returns error for failures, nil for success
+func (w *WebhookSender) SendWebhookBody(ctx context.Context, t *models.Trigger, body []byte) error {
 	// Create request
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.TargetURI, bytes.NewBuffer(body))
 	if err != nil {
@@ -179,7 +231,26 @@ func (w *WebhookSender) SendWebhook(ctx context.Context, t *models.Trigger, payl
 		// Read response body for error details (limited size for security)
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodySize))
 		baseErr := fmt.Errorf("webhook returned status code %d: %s", resp.StatusCode, string(respBody))
-		if !isRetryableStatus(resp.StatusCode) {
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			// Wrap RateLimitedError (which unwraps to ErrRateLimited) so the
+			// dispatcher skips in-worker retry and treats the outcome as a
+			// receiver-requested shed, not a delivery failure (scale review
+			// #15, adversarial review F1). The parsed Retry-After hint rides
+			// the error so the dispatcher can log it; scheduling a retry at
+			// that exact time is deliberately out of scope (see
+			// parseRetryAfter).
+			var retryAfter time.Duration
+			if ra := resp.Header.Get("Retry-After"); ra != "" {
+				if d, ok := parseRetryAfter(ra); ok {
+					retryAfter = d
+				}
+			}
+			baseErr = &RateLimitedError{
+				RetryAfter: retryAfter,
+				Err:        fmt.Errorf("%w: %w", ErrRateLimited, baseErr),
+			}
+		case !isRetryableStatus(resp.StatusCode):
 			// Wrap ErrPermanent so the dispatcher recognises this with
 			// errors.Is and skips its retry loop. richerrors carries the
 			// existing failure code untouched so FailureCount accounting

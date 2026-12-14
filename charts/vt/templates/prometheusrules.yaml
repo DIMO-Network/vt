@@ -25,6 +25,20 @@ spec:
           annotations:
             summary: "Audit records dropping (billing miscount)"
             description: "vt_audit_dropped_total has a non-zero rate; downstream billing aggregation will undercount. Raise NATS_AUDIT_QUEUE_SIZE or NATS_AUDIT_WORKERS."
+        # Audit publish failures are the server-side half of the billing
+        # loss story: the record made it out of the queue but JetStream
+        # never acked it (NACK or ack timeout - no quorum, stream at
+        # MaxBytes DiscardOld). published_total counts acks only, so this
+        # is the reconcile gap.
+        - alert: VtAuditPublishFailed
+          expr: rate(vt_audit_publish_failed_total[5m]) > 0
+          for: 2m
+          labels:
+            severity: warning
+            service: vt
+          annotations:
+            summary: "Audit records not acked by JetStream (billing miscount)"
+            description: "vt_audit_publish_failed_total has a non-zero rate; audit records are published but not persisted. Check audit stream health (quorum, MaxBytes/DiscardOld) via `nats stream report`."
         # Dispatcher queue-full is backpressure made visible. Sustained
         # rate means we should scale workers / pods or rate-limit the
         # offending receiver.

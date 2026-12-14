@@ -117,9 +117,11 @@ type DispatcherSettings struct {
 
 // AuditSettings tunes the fire-and-forget audit queue fronting JetStream
 // PublishAsync. Sized to absorb a stream-side stall without spawning one
-// goroutine per fire.
+// goroutine per fire. The drainers await server acks batch-by-batch, so the
+// throughput ceiling is Workers x batch(128) / broker RTT: 8 workers sustain
+// ~10k records/s even at a degraded 100ms RTT (see auditqueue.Config).
 type AuditSettings struct {
-	Workers   int `env:"WORKERS" envDefault:"4"`
+	Workers   int `env:"WORKERS" envDefault:"8"`
 	QueueSize int `env:"QUEUE_SIZE" envDefault:"16384"`
 }
 

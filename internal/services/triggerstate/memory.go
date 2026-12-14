@@ -43,21 +43,21 @@ func (s *InMemoryStore) LastMetric(_ context.Context, vehicleDID string, metricN
 
 // RecordFire writes both records under one lock so a concurrent LastFire +
 // LastMetric pair sees a consistent view.
-func (s *InMemoryStore) RecordFire(_ context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error {
+func (s *InMemoryStore) RecordFire(_ context.Context, triggerID, metricName string, vehicleDID string, at time.Time, stateSnapshot, historySnapshot json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.triggers[TriggerKey(triggerID, vehicleDID)] = Record{
 		LastFiredAt:  at.UTC(),
 		TriggerID:    triggerID,
 		AssetDID:     vehicleDID,
-		LastSnapshot: snapshot,
+		LastSnapshot: stateSnapshot,
 	}
 	if metricName != "" {
 		s.metrics[MetricKey(vehicleDID, metricName)] = MetricRecord{
 			LastFiredAt:  at.UTC(),
 			AssetDID:     vehicleDID,
 			MetricName:   metricName,
-			LastSnapshot: snapshot,
+			LastSnapshot: historySnapshot,
 		}
 	}
 	return nil

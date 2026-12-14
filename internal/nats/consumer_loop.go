@@ -31,6 +31,34 @@ func TraceFromContext(ctx context.Context) string {
 	return ""
 }
 
+// MsgMeta carries the JetStream delivery metadata of the message a handler is
+// currently processing. The listener uses (Stream, StreamSeq) as a stable
+// per-message identity — unchanged across redelivery of the same message,
+// distinct across streams — and NumDelivered to detect redelivery, so a
+// backpressure NAK doesn't re-enqueue webhooks that already made it through
+// on an earlier attempt (scale review #6).
+type MsgMeta struct {
+	Stream       string
+	StreamSeq    uint64
+	NumDelivered uint64
+}
+
+// msgMetaCtxKey keys the MsgMeta value on the handler context.
+type msgMetaCtxKey struct{}
+
+// WithMsgMeta attaches the delivery metadata to ctx.
+func WithMsgMeta(ctx context.Context, m MsgMeta) context.Context {
+	return context.WithValue(ctx, msgMetaCtxKey{}, m)
+}
+
+// MsgMetaFromContext returns the delivery metadata attached to ctx. ok is
+// false when the handler wasn't invoked from a PullLoop (tests, replay
+// tools) — callers must degrade gracefully to "first delivery" behavior.
+func MsgMetaFromContext(ctx context.Context) (MsgMeta, bool) {
+	m, ok := ctx.Value(msgMetaCtxKey{}).(MsgMeta)
+	return m, ok
+}
+
 // PayloadHandler processes the raw JetStream message body. Returning nil acks
 // the message; a non-nil error nak's it so JetStream redelivers per the
 // consumer's BackOff ladder.
@@ -119,6 +147,9 @@ func (c *Client) PullLoop(ctx context.Context, cons jetstream.Consumer, maxInFli
 			}
 			traceID := fmt.Sprintf("%s:%d", stream, seq)
 			handlerCtx := WithTrace(ctx, traceID)
+			// Delivery metadata rides the context so the listener's fanout
+			// can dedup re-enqueues across redeliveries of this message.
+			handlerCtx = WithMsgMeta(handlerCtx, MsgMeta{Stream: stream, StreamSeq: seq, NumDelivered: numDelivered})
 			payload := m.Data()
 			if err := handler(handlerCtx, payload); err != nil {
 				// Backpressure: handler refused work because a downstream

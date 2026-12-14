@@ -25,7 +25,7 @@ type timestampedSender struct {
 	err   error
 }
 
-func (s *timestampedSender) SendWebhook(_ context.Context, _ *models.Trigger, _ *cloudevent.CloudEvent[webhook.WebhookPayload]) error {
+func (s *timestampedSender) SendWebhookBody(_ context.Context, _ *models.Trigger, _ []byte) error {
 	s.mu.Lock()
 	s.times = append(s.times, time.Now())
 	s.mu.Unlock()

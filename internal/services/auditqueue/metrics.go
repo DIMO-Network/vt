@@ -28,7 +28,14 @@ var (
 		Namespace: "vt",
 		Subsystem: "audit",
 		Name:      "published_total",
-		Help:      "Number of audit records successfully published to the audit stream.",
+		Help:      "Number of audit records ACKED by the JetStream server. Counts server-side persistence, not client-side enqueues.",
+	})
+
+	failedTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "vt",
+		Subsystem: "audit",
+		Name:      "publish_failed_total",
+		Help:      "Number of audit records the JetStream server did not ack (publish NACK or ack timeout). Each is a billing record whose persistence is unconfirmed; alarm on this alongside dropped_total.",
 	})
 
 	errorTotal = promauto.NewCounter(prometheus.CounterOpts{

@@ -32,6 +32,13 @@ var (
 		Name:      "decode_errors_total",
 		Help:      "Number of KV records the service failed to JSON-decode. A non-zero rate means writers and readers disagree on the schema or the bucket has corruption.",
 	}, []string{"bucket"})
+
+	staleSkips = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "vt",
+		Subsystem: "state",
+		Name:      "stale_writes_skipped_total",
+		Help:      "Number of RecordFire writes skipped because the stored record was newer (timestamp guard). Expected under concurrent delivery; a high rate means delivery-completion order diverges heavily from signal order.",
+	}, []string{"bucket"})
 )
 
 // metricsCASConflict records the outcome of an attempted CAS write.
@@ -40,6 +47,12 @@ var (
 // unconditionally and the receiver must dedup.
 func metricsCASConflict(bucket, outcome string) {
 	casConflicts.WithLabelValues(bucket, outcome).Inc()
+}
+
+// metricsStaleSkip records a write skipped by the timestamp guard: the
+// stored record was newer than the one we were about to write.
+func metricsStaleSkip(bucket string) {
+	staleSkips.WithLabelValues(bucket).Inc()
 }
 
 // MetricsDecodeError records a single decode failure on the named bucket.

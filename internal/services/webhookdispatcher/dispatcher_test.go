@@ -22,7 +22,7 @@ type fakeSender struct {
 	err   error
 }
 
-func (s *fakeSender) SendWebhook(ctx context.Context, _ *models.Trigger, _ *cloudevent.CloudEvent[webhook.WebhookPayload]) error {
+func (s *fakeSender) SendWebhookBody(ctx context.Context, _ *models.Trigger, _ []byte) error {
 	s.calls.Add(1)
 	if s.delay > 0 {
 		select {
@@ -177,7 +177,7 @@ type flakyThenOKSender struct {
 	calls        atomic.Uint64
 }
 
-func (s *flakyThenOKSender) SendWebhook(_ context.Context, _ *models.Trigger, _ *cloudevent.CloudEvent[webhook.WebhookPayload]) error {
+func (s *flakyThenOKSender) SendWebhookBody(_ context.Context, _ *models.Trigger, _ []byte) error {
 	s.calls.Add(1)
 	if atomic.AddInt32(&s.failuresLeft, -1) >= 0 {
 		return errors.New("transient")

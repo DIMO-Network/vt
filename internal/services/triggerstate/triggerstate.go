@@ -32,12 +32,18 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
+// allowableTimeSkew is how far ahead of the local wall clock a stored
+// snapshot timestamp may plausibly sit (ordinary device/server clock skew)
+// before the guard treats it as garbage from a broken device RTC. Matches
+// the ingest pipeline's allowable-time-skew convention (5 minutes).
+const allowableTimeSkew = 5 * time.Minute
+
 // Store reads and writes evaluator state. The interface is small so it can be
 // swapped or mocked in tests.
 type Store interface {
 	LastFire(ctx context.Context, triggerID string, vehicleDID string) (Record, bool, error)
 	LastMetric(ctx context.Context, vehicleDID string, metricName string) (MetricRecord, bool, error)
-	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error
+	RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, stateSnapshot, historySnapshot json.RawMessage) error
 }
 
 // Record is the JSON payload stored per (trigger, vehicle) key in the
@@ -142,36 +148,67 @@ func (s *KVStore) LastMetric(ctx context.Context, vehicleDID string, metricName 
 
 // RecordFire writes both KV records in one logical call.
 //
-// trigger_state uses optimistic CAS so concurrent writers from two replicas
-// on the same (trigger, vehicle) don't both blindly Put. Race semantics:
+// Both writes are timestamp-guarded CAS (scale review #8): RecordFire runs
+// after webhook delivery, so write order = delivery-completion order, which
+// is decoupled from signal order (50 concurrent workers, variable receiver
+// latency, redelivery). Last-writer-wins let an OLD signal delivered slowly
+// overwrite a NEWER baseline - transition triggers then compared against a
+// previous value that went backwards in time. The guards:
 //
-//  1. Read current revision via Get. Marshal new Record.
-//  2. Try Update on the observed revision. On revision-mismatch, refresh and
-//     retry once - covers the common "another writer just landed" case.
-//  3. On a second conflict, fall back to Put (last-writer-wins) and record
-//     the conflict on a counter. The other writer already sent its webhook;
-//     we already sent ours. Receivers must dedup via the deterministic
-//     webhook ID. See PROD_HARDENING.md for the contract.
+//   - trigger_state: keep MAX(LastFiredAt). A stored record with a newer
+//     fire time wins, so the cooldown window never regresses.
+//   - signal_history: keep the record whose SNAPSHOT timestamp
+//     (data.timestamp of the marshaled signal) is newest. The baseline is
+//     "most recent signal value," not "most recently delivered." A stored
+//     timestamp more than allowableTimeSkew in the future is treated as
+//     garbage (broken device RTC) and overwritten regardless - otherwise one
+//     bad record wedges the baseline until the bucket TTL (adversarial
+//     review F2).
 //
-// signal_history is per (vehicle, metric) across triggers - Put is correct
-// because the most-recent value wins by definition.
+// Race semantics per write:
+//
+//  1. Read current revision via Get; skip entirely when the stored record is
+//     newer than ours (the guard).
+//  2. Try Create/Update on the observed revision. On revision-mismatch,
+//     re-read, RE-CHECK the guard against the fresh record, and retry
+//     (bounded) - covers the common "another writer just landed" case.
+//  3. On persistent conflict, fall back to Put (last-writer-wins among
+//     guard-approved writers) and record the conflict on a counter. The
+//     other writer already sent its webhook; we already sent ours. Receivers
+//     must dedup via the deterministic webhook ID. See PROD_HARDENING.md.
 //
 // metricName may be empty when the caller does not have a per-metric concept
-// (e.g. unit tests); in that case the signal_history write is skipped.
-func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, snapshot json.RawMessage) error {
+// (unit tests) or when no subscriber on the metric references a previous
+// value; in that case the signal_history write is skipped.
+//
+// The two snapshots are separate arguments because they have different
+// readers (R3 #17b): stateSnapshot feeds trigger_state (read only by the
+// events path's lookupPreviousEvent — nil for signal fires, whose cooldown
+// needs only LastFiredAt), while historySnapshot feeds signal_history (the
+// previousValue() baseline — never dropped when the history write happens).
+func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, vehicleDID string, at time.Time, stateSnapshot, historySnapshot json.RawMessage) error {
 	now := at.UTC()
 	if s != nil && s.state != nil {
 		body, err := json.Marshal(Record{
 			LastFiredAt:  now,
 			TriggerID:    triggerID,
 			AssetDID:     vehicleDID,
-			LastSnapshot: snapshot,
+			LastSnapshot: stateSnapshot,
 		})
 		if err != nil {
 			return fmt.Errorf("kv encode trigger_state: %w", err)
 		}
+		// Guard: only overwrite a stored record whose LastFiredAt is older.
+		// An undecodable stored record is replaced (self-healing corruption).
+		guard := func(current []byte) bool {
+			var cur Record
+			if err := json.Unmarshal(current, &cur); err != nil {
+				return true
+			}
+			return !cur.LastFiredAt.After(now)
+		}
 		key := TriggerKey(triggerID, vehicleDID)
-		if err := writeWithCAS(ctx, s.state, key, body, "trigger_state"); err != nil {
+		if err := writeWithCAS(ctx, s.state, key, body, "trigger_state", guard); err != nil {
 			return err
 		}
 	}
@@ -182,22 +219,77 @@ func (s *KVStore) RecordFire(ctx context.Context, triggerID, metricName string, 
 		LastFiredAt:  now,
 		AssetDID:     vehicleDID,
 		MetricName:   metricName,
-		LastSnapshot: snapshot,
+		LastSnapshot: historySnapshot,
 	})
 	if err != nil {
 		return fmt.Errorf("kv encode signal_history: %w", err)
 	}
-	if _, err := s.history.Put(ctx, MetricKey(vehicleDID, metricName), body); err != nil {
-		return fmt.Errorf("kv put signal_history: %w", err)
+	// Guard: compare SNAPSHOT timestamps (the signal's own data.timestamp,
+	// not delivery time). When either side has no parseable timestamp we
+	// degrade to the old last-writer-wins rather than silently wedging the
+	// baseline on one bad record.
+	incomingTS := snapshotTimestamp(historySnapshot)
+	guard := func(current []byte) bool {
+		if incomingTS.IsZero() {
+			return true
+		}
+		var cur MetricRecord
+		if err := json.Unmarshal(current, &cur); err != nil {
+			return true
+		}
+		storedTS := snapshotTimestamp(cur.LastSnapshot)
+		if storedTS.IsZero() {
+			return true
+		}
+		// Future-sanity bound (adversarial review F2): a stored timestamp
+		// further than allowableTimeSkew ahead of the wall clock can only be
+		// garbage (broken device RTC). Without this bound one bad record
+		// wedges the (vehicle, metric) baseline - every legitimate write
+		// compares "older" and is skipped until the bucket TTL (7d) expires
+		// it. Treat the stored value as garbage and let the write land.
+		if storedTS.After(time.Now().Add(allowableTimeSkew)) {
+			return true
+		}
+		return !storedTS.After(incomingTS)
+	}
+	if err := writeWithCAS(ctx, s.history, MetricKey(vehicleDID, metricName), body, "signal_history", guard); err != nil {
+		return err
 	}
 	return nil
 }
 
-// writeWithCAS executes the CAS-with-retry-with-fallback policy described
-// above on the supplied bucket + key. Errors that aren't conflict-shaped
-// propagate immediately. bucketLabel is used only for the conflict metric.
-func writeWithCAS(ctx context.Context, kv jetstream.KeyValue, key string, body []byte, bucketLabel string) error {
-	const maxRetries = 1
+// snapshotTimestamp extracts the metric timestamp from a stored snapshot.
+// Snapshots are marshaled vss.Signal / vss.Event values (both are
+// cloudevent.CloudEvent[Data] with the timestamp at data.timestamp), so a
+// minimal probe struct covers both. Zero time when absent or unparseable -
+// callers must treat that as "cannot compare."
+func snapshotTimestamp(snapshot json.RawMessage) time.Time {
+	if len(snapshot) == 0 {
+		return time.Time{}
+	}
+	var probe struct {
+		Data struct {
+			Timestamp time.Time `json:"timestamp"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(snapshot, &probe); err != nil {
+		return time.Time{}
+	}
+	return probe.Data.Timestamp
+}
+
+// writeWithCAS executes the guard-then-CAS-with-retry-with-fallback policy
+// described on RecordFire against the supplied bucket + key. shouldWrite is
+// consulted with the CURRENT stored value on every attempt (including after
+// a conflict forces a re-read); returning false skips the write and returns
+// nil - the stored state is newer than ours and must survive. Errors that
+// aren't conflict-shaped propagate immediately. bucketLabel is used only for
+// the metrics.
+func writeWithCAS(ctx context.Context, kv jetstream.KeyValue, key string, body []byte, bucketLabel string, shouldWrite func(current []byte) bool) error {
+	// 3 bounded retries: each conflict re-reads and re-checks the guard, so
+	// a concurrent-writer burst converges on the newest record instead of
+	// falling straight through to the blind Put.
+	const maxRetries = 3
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		entry, getErr := kv.Get(ctx, key)
@@ -207,6 +299,13 @@ func writeWithCAS(ctx context.Context, kv jetstream.KeyValue, key string, body [
 		var rev uint64
 		if getErr == nil {
 			rev = entry.Revision()
+			if shouldWrite != nil && !shouldWrite(entry.Value()) {
+				// Stored record is newer than what we'd write: skip, and
+				// surface the (expected, delivery-order-vs-signal-order)
+				// race on a counter so its rate is observable.
+				metricsStaleSkip(bucketLabel)
+				return nil
+			}
 		}
 
 		var writeErr error
@@ -228,6 +327,9 @@ func writeWithCAS(ctx context.Context, kv jetstream.KeyValue, key string, body [
 		}
 		// Persistent conflict: write unconditionally so state isn't lost,
 		// and surface the race via the conflict counter so ops can see it.
+		// The guard approved this attempt's read, so the residual window for
+		// overwriting a newer concurrent record is one Get-to-Put gap after
+		// maxRetries consecutive conflicts - vanishingly rare and bounded.
 		metricsCASConflict(bucketLabel, "fallback")
 		if _, err := kv.Put(ctx, key, body); err != nil {
 			return fmt.Errorf("kv put fallback %s: %w", bucketLabel, err)

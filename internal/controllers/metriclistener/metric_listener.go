@@ -10,6 +10,7 @@ import (
 	"github.com/DIMO-Network/vt/internal/config"
 	"github.com/DIMO-Network/vt/internal/controllers/webhook"
 	"github.com/DIMO-Network/vt/internal/db/models"
+	vtnats "github.com/DIMO-Network/vt/internal/nats"
 	"github.com/DIMO-Network/vt/internal/services/triggerevaluator"
 	"github.com/DIMO-Network/vt/internal/services/triggersrepo"
 	"github.com/DIMO-Network/vt/internal/services/webhookcache"
@@ -68,6 +69,14 @@ type MetricListener struct {
 	dispatcher       WebhookDispatcher
 	triggerGate      TriggerGate
 	maxFailureCount  int
+	// enqueued marks (stream message, trigger) pairs whose webhook was
+	// successfully handed to the dispatcher ON A FANOUT THAT ENDED IN A
+	// BACKPRESSURE NAK, so the redelivery of that message skips them instead
+	// of re-feeding the full queue (scale review #6). Fully-ACK'd fanouts
+	// never write marks - no redelivery will ever read them (adversarial
+	// review F3). nil (tests) disables the dedup — enqueueDedup methods are
+	// nil-safe.
+	enqueued *enqueueDedup
 }
 
 // NewMetricsListener constructs a listener wired to the supplied dispatcher.
@@ -92,14 +101,20 @@ func NewMetricsListener(wc WebhookCache,
 		dispatcher:       dispatcher,
 		triggerGate:      gate,
 		maxFailureCount:  failureCount,
+		enqueued:         newEnqueueDedup(defaultEnqueueDedupSize),
 	}
 }
 
 // handleTriggeredWebhook is the post-eval hand-off: the circuit-breaker
 // check stays here so we never enqueue work for disabled/failed triggers,
 // then we Enqueue. ErrQueueFull bubbles back to the JetStream handler which
-// nak's it with the long backpressure delay.
-func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload]) error {
+// nak's it with the long backpressure delay. historyReferenced flags whether
+// the signal_history baseline write has any reader on this metric (see
+// anyReferencesPrevious). scope collects the successful enqueue for this
+// sample of the message; the message's handler flushes it into the dedup ring
+// only if the message ends up NAK'ing (adversarial review F3 - an ACK'd message never
+// redelivers, so its marks would only churn the ring).
+func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *models.Trigger, metricData []byte, payload *cloudevent.CloudEvent[webhook.WebhookPayload], historyReferenced bool, scope *messageScope) error {
 	if !m.ShouldAttemptWebhook(trigger) {
 		return nil
 	}
@@ -108,13 +123,25 @@ func (m *MetricListener) handleTriggeredWebhook(ctx context.Context, trigger *mo
 		// exercise only the eval path don't have to thread a mock through.
 		return nil
 	}
-	return m.dispatcher.Enqueue(ctx, webhookdispatcher.Job{
-		Trigger:    trigger,
-		Payload:    payload,
-		Snapshot:   metricData,
-		MetricName: trigger.MetricName,
-		VehicleDID: payload.Data.AssetDID,
-	})
+	if err := m.dispatcher.Enqueue(ctx, webhookdispatcher.Job{
+		Trigger:           trigger,
+		Payload:           payload,
+		Snapshot:          metricData,
+		MetricName:        trigger.MetricName,
+		VehicleDID:        payload.Data.AssetDID,
+		HistoryReferenced: historyReferenced,
+	}); err != nil {
+		return err
+	}
+	// Collect the successful enqueue against this stream message so that IF
+	// the fanout NAKs (a sibling hit backpressure), the redelivery skips it.
+	// Collected at enqueue - not delivery - because enqueue is the point past
+	// which the dispatcher owns the job and re-running the fanout would
+	// duplicate it.
+	if meta, ok := vtnats.MsgMetaFromContext(ctx); ok && scope != nil {
+		scope.marks.add(enqueueKey{stream: meta.Stream, seq: meta.StreamSeq, sample: scope.sample, triggerID: trigger.ID})
+	}
+	return nil
 }
 
 // createWebhookPayload creates a standardized webhook payload. The CloudEvent
