@@ -454,3 +454,33 @@ func createTestPayload(webhookID string) *cloudevent.CloudEvent[webhook.WebhookP
 		},
 	}
 }
+
+// A receiver that answers 200 with a body must not cost a new connection per
+// delivery: the transport only reuses a connection whose body was read to EOF.
+func TestWebhookSender_ReusesConnectionWhenReceiverSendsBody(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			var newConns atomic.Int32
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = fmt.Fprint(w, strings.Repeat("x", 4096))
+			}))
+			srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+				if s == http.StateNew {
+					newConns.Add(1)
+				}
+			}
+			srv.Start()
+			defer srv.Close()
+
+			sender := newLoopbackSender(t)
+			trigger := &models.Trigger{ID: "reuse", TargetURI: srv.URL, OwnerDid: "did:dimo:owner1234"}
+			for range 5 {
+				_ = sender.SendWebhook(context.Background(), trigger, createTestPayload("reuse"))
+			}
+			assert.Equal(t, int32(1), newConns.Load(), "every delivery after the first should reuse the connection")
+		})
+	}
+}

@@ -11,7 +11,7 @@ env:
   DB_PORT: '5432'
   DB_NAME: vt
   DB_MAX_OPEN_CONNECTIONS: '100'
-  DB_MAX_IDLE_CONNECTIONS: '30'
+  DB_MAX_IDLE_CONNECTIONS: '100'
   SERVICE_NAME: vt
   PUBLIC_URL: https://vt.dimo.zone
   IDENTITY_ISSUER: https://dauth.dimo.zone/signin

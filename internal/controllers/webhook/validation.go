@@ -60,7 +60,11 @@ func (w *WebhookController) verifyWebhookURL(ctx context.Context, targetURL stri
 			Code:        fiber.StatusBadRequest,
 		}
 	}
-	defer resp.Body.Close() //nolint:errcheck
+	defer func() {
+		// Read to EOF so the connection goes back to the pool.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxVerificationBodySize))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return richerrors.Error{
 			ExternalMsg: fmt.Sprintf("Target URL did not return status 200 (got %d)", resp.StatusCode),
